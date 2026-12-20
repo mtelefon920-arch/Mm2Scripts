@@ -1,5 +1,5 @@
 -- Panel.lua
--- Compact ROLE VISION interface. Run RoleVision.lua first.
+-- Compact ROLE VISION interface + Speed slider (0..100). Run RoleVision.lua and Speed.lua first.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -8,28 +8,47 @@ local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Wait briefly for the visual module. The UI still opens if it is missing.
+-- Wait briefly for RoleVision controller.
 local controller
 for _ = 1, 100 do
     controller = _G.RoleVision
     if controller and type(controller.SetEnabled) == "function" then
         break
     end
-    task.wait(0.1)
+    task.wait(0.05)
 end
 
 if not (controller and type(controller.SetEnabled) == "function") then
     warn("Panel.lua: RoleVision.lua was not found. Run RoleVision.lua first.")
 end
 
--- Remove an earlier copy of the panel.
+-- Wait briefly for Speed controller.
+local speedController
+for _ = 1, 100 do
+    speedController = _G.SpeedController
+    if speedController and type(speedController.SetSpeed) == "function" then
+        break
+    end
+    task.wait(0.05)
+end
+
+if not (speedController and type(speedController.SetSpeed) == "function") then
+    warn("Panel.lua: Speed.lua was not found. Run Speed.lua first.")
+end
+
 local oldGui = PlayerGui:FindFirstChild("RoleVisionPanel")
 if oldGui then
     oldGui:Destroy()
 end
 
+local PANEL_WIDTH = 370
+local EXPANDED_HEIGHT = 172
+local MINIMIZED_HEIGHT = 34
+
 local enabled = controller and controller.GetEnabled() or false
+local speedValue = (speedController and speedController.GetSpeed()) or 16
 local minimized = false
+local sliderDragging = false
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoleVisionPanel"
@@ -39,7 +58,7 @@ gui.Parent = PlayerGui
 
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(370, 96)
+main.Size = UDim2.fromOffset(PANEL_WIDTH, EXPANDED_HEIGHT)
 main.Position = UDim2.new(0, 25, 0.3, 0)
 main.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
 main.BorderSizePixel = 0
@@ -114,7 +133,7 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 6)
 closeCorner.Parent = close
 
--- Compact setting row
+-- Content
 local content = Instance.new("Frame")
 content.Name = "Content"
 content.Size = UDim2.new(1, 0, 1, -34)
@@ -122,9 +141,10 @@ content.Position = UDim2.fromOffset(0, 34)
 content.BackgroundTransparency = 1
 content.Parent = main
 
+-- Row 1: Role display toggle
 local settingLabel = Instance.new("TextLabel")
 settingLabel.Position = UDim2.fromOffset(14, 10)
-settingLabel.Size = UDim2.new(1, -130, 0, 38)
+settingLabel.Size = UDim2.new(1, -130, 0, 34)
 settingLabel.BackgroundTransparency = 1
 settingLabel.Text = "Отображение персонажей"
 settingLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
@@ -136,7 +156,7 @@ settingLabel.Parent = content
 local toggle = Instance.new("TextButton")
 toggle.Name = "Toggle"
 toggle.Size = UDim2.fromOffset(88, 30)
-toggle.Position = UDim2.new(1, -102, 0, 13)
+toggle.Position = UDim2.new(1, -102, 0, 12)
 toggle.BackgroundColor3 = Color3.fromRGB(190, 45, 45)
 toggle.Text = ""
 toggle.AutoButtonColor = false
@@ -166,6 +186,75 @@ knob.Parent = toggle
 local knobCorner = Instance.new("UICorner")
 knobCorner.CornerRadius = UDim.new(1, 0)
 knobCorner.Parent = knob
+
+-- Separator
+local separator = Instance.new("Frame")
+separator.Size = UDim2.new(1, -28, 0, 1)
+separator.Position = UDim2.fromOffset(14, 52)
+separator.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator.BorderSizePixel = 0
+separator.Parent = content
+
+-- Row 2: Speed slider
+local speedLabel = Instance.new("TextLabel")
+speedLabel.Position = UDim2.fromOffset(14, 62)
+speedLabel.Size = UDim2.new(1, -130, 0, 24)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Text = "Скорость персонажа"
+speedLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+speedLabel.Font = Enum.Font.GothamBold
+speedLabel.TextSize = 13
+speedLabel.TextXAlignment = Enum.TextXAlignment.Left
+speedLabel.Parent = content
+
+local speedValueLabel = Instance.new("TextLabel")
+speedValueLabel.Position = UDim2.new(1, -102, 0, 62)
+speedValueLabel.Size = UDim2.fromOffset(88, 24)
+speedValueLabel.BackgroundTransparency = 1
+speedValueLabel.Text = tostring(speedValue) .. " / 100"
+speedValueLabel.TextColor3 = Color3.fromRGB(210, 210, 220)
+speedValueLabel.Font = Enum.Font.GothamBold
+speedValueLabel.TextSize = 12
+speedValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+speedValueLabel.Parent = content
+
+local sliderTrack = Instance.new("TextButton")
+sliderTrack.Name = "SpeedTrack"
+sliderTrack.Size = UDim2.new(1, -28, 0, 18)
+sliderTrack.Position = UDim2.fromOffset(14, 96)
+sliderTrack.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+sliderTrack.Text = ""
+sliderTrack.AutoButtonColor = false
+sliderTrack.Parent = content
+
+local trackCorner = Instance.new("UICorner")
+trackCorner.CornerRadius = UDim.new(1, 0)
+trackCorner.Parent = sliderTrack
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Name = "Fill"
+sliderFill.Size = UDim2.new(speedValue / 100, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(30, 175, 85)
+sliderFill.BorderSizePixel = 0
+sliderFill.Parent = sliderTrack
+
+local fillCorner = Instance.new("UICorner")
+fillCorner.CornerRadius = UDim.new(1, 0)
+fillCorner.Parent = sliderFill
+
+local sliderKnob = Instance.new("Frame")
+sliderKnob.Name = "Knob"
+sliderKnob.Size = UDim2.fromOffset(22, 22)
+sliderKnob.AnchorPoint = Vector2.new(0.5, 0.5)
+sliderKnob.Position = UDim2.new(speedValue / 100, 0, 0.5, 0)
+sliderKnob.BackgroundColor3 = Color3.new(1, 1, 1)
+sliderKnob.BorderSizePixel = 0
+sliderKnob.ZIndex = 3
+sliderKnob.Parent = sliderTrack
+
+local sliderKnobCorner = Instance.new("UICorner")
+sliderKnobCorner.CornerRadius = UDim.new(1, 0)
+sliderKnobCorner.Parent = sliderKnob
 
 -- OPEN PANEL button
 local reopen = Instance.new("TextButton")
@@ -212,6 +301,13 @@ local function renderToggle()
     }):Play()
 end
 
+local function renderSlider(value)
+    local ratio = math.clamp(value / 100, 0, 1)
+    sliderFill.Size = UDim2.new(ratio, 0, 1, 0)
+    sliderKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
+    speedValueLabel.Text = tostring(value) .. " / 100"
+end
+
 local function setEnabled(value)
     enabled = value == true
     controller = _G.RoleVision or controller
@@ -225,11 +321,42 @@ local function setEnabled(value)
     renderToggle()
 end
 
+local function setSpeed(value)
+    speedValue = math.clamp(math.floor(value + 0.5), 0, 100)
+    renderSlider(speedValue)
+
+    speedController = _G.SpeedController or speedController
+    if speedController and type(speedController.SetSpeed) == "function" then
+        speedController.SetSpeed(speedValue)
+    else
+        warn("Panel.lua: Speed.lua is not running. Run it first.")
+    end
+end
+
 toggle.MouseButton1Click:Connect(function()
     setEnabled(not enabled)
 end)
 
--- Drag handling for both the panel and OPEN button.
+local function updateSliderFromX(x)
+    local trackPos = sliderTrack.AbsolutePosition.X
+    local trackWidth = sliderTrack.AbsoluteSize.X
+    if trackWidth <= 0 then
+        return
+    end
+
+    local ratio = math.clamp((x - trackPos) / trackWidth, 0, 1)
+    setSpeed(ratio * 100)
+end
+
+sliderTrack.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        sliderDragging = true
+        updateSliderFromX(input.Position.X)
+    end
+end)
+
+-- Drag handling for the panel and OPEN button
 local dragState = nil
 
 local function beginDrag(object, input, clickCallback)
@@ -250,6 +377,14 @@ local function beginDrag(object, input, clickCallback)
 end
 
 UserInputService.InputChanged:Connect(function(input)
+    if sliderDragging then
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            updateSliderFromX(input.Position.X)
+        end
+        return
+    end
+
     if not dragState then
         return
     end
@@ -276,6 +411,11 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 
 UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        sliderDragging = false
+    end
+
     if not dragState then
         return
     end
@@ -316,7 +456,7 @@ end)
 minimize.MouseButton1Click:Connect(function()
     minimized = not minimized
     content.Visible = not minimized
-    main.Size = UDim2.fromOffset(370, minimized and 34 or 96)
+    main.Size = UDim2.fromOffset(PANEL_WIDTH, minimized and MINIMIZED_HEIGHT or EXPANDED_HEIGHT)
     minimize.Text = minimized and "+" or "−"
 end)
 
@@ -328,4 +468,5 @@ close.MouseButton1Click:Connect(function()
 end)
 
 renderToggle()
-print("RoleVision panel loaded.")
+renderSlider(speedValue)
+print("RoleVision panel loaded (with speed slider).")
