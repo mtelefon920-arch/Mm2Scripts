@@ -1,227 +1,72 @@
+-- RoleVision.lua
+-- Visual layer for a Roblox experience that exposes each player's role
+-- through a Player Attribute named "Role" or a StringValue named "Role".
 
 local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- =========================================
--- НАСТРОЙКИ
--- =========================================
-
-local ENABLED = false
-local MINIMIZED = false
+-- Clean up a previous copy if this file is executed again.
+if _G.RoleVision and type(_G.RoleVision.Cleanup) == "function" then
+    pcall(_G.RoleVision.Cleanup)
+end
 
 local ROLE_COLORS = {
     Innocent = Color3.fromRGB(0, 255, 0),
     Murderer = Color3.fromRGB(255, 0, 0),
-    Sheriff = Color3.fromRGB(0, 100, 255)
+    Sheriff = Color3.fromRGB(0, 100, 255),
 }
 
--- =========================================
--- ОЧИСТКА СТАРОГО GUI
--- =========================================
+local HIGHLIGHT_NAME = "RoleVisionHighlight"
+local enabled = false
+local connections = {}
+local playerConnections = {}
 
-local oldGui = PlayerGui:FindFirstChild("RoleHighlightPanel")
-if oldGui then
-    oldGui:Destroy()
+local function trackConnection(connection, bucket)
+    table.insert(bucket or connections, connection)
+    return connection
 end
 
--- =========================================
--- СОЗДАНИЕ GUI
--- =========================================
-
-local Gui = Instance.new("ScreenGui")
-Gui.Name = "RoleHighlightPanel"
-Gui.ResetOnSpawn = false
-Gui.Parent = PlayerGui
-
-local Main = Instance.new("Frame")
-Main.Name = "Main"
-Main.Size = UDim2.fromOffset(370, 96)
-Main.Position = UDim2.new(0, 25, 0.3, 0)
-Main.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
-Main.BorderSizePixel = 0
-Main.Parent = Gui
-
-local MainCorner = Instance.new("UICorner")
-MainCorner.CornerRadius = UDim.new(0, 10)
-MainCorner.Parent = Main
-
-local MainStroke = Instance.new("UIStroke")
-MainStroke.Color = Color3.fromRGB(55, 55, 65)
-MainStroke.Thickness = 1
-MainStroke.Parent = Main
-
--- =========================================
--- ЗАГОЛОВОК
--- =========================================
-
-local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 34)
-Header.BackgroundColor3 = Color3.fromRGB(29, 29, 34)
-Header.BorderSizePixel = 0
-Header.Parent = Main
-
-local HeaderCorner = Instance.new("UICorner")
-HeaderCorner.CornerRadius = UDim.new(0, 10)
-HeaderCorner.Parent = Header
-
-local DragArea = Instance.new("TextButton")
-DragArea.Size = UDim2.new(1, -75, 1, 0)
-DragArea.BackgroundTransparency = 1
-DragArea.Text = ""
-DragArea.Parent = Header
-
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -12, 1, 0)
-Title.Position = UDim2.fromOffset(12, 0)
-Title.BackgroundTransparency = 1
-Title.Text = "ROLE VISION"
-Title.TextColor3 = Color3.new(1, 1, 1)
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 14
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = DragArea
-
--- Свернуть
-local Minimize = Instance.new("TextButton")
-Minimize.Size = UDim2.fromOffset(30, 25)
-Minimize.Position = UDim2.new(1, -67, 0, 4)
-Minimize.BackgroundColor3 = Color3.fromRGB(50, 50, 57)
-Minimize.Text = "−"
-Minimize.TextColor3 = Color3.new(1, 1, 1)
-Minimize.TextSize = 20
-Minimize.Font = Enum.Font.GothamBold
-Minimize.Parent = Header
-
-local MinCorner = Instance.new("UICorner")
-MinCorner.CornerRadius = UDim.new(0, 6)
-MinCorner.Parent = Minimize
-
--- Закрыть
-local Close = Instance.new("TextButton")
-Close.Size = UDim2.fromOffset(30, 25)
-Close.Position = UDim2.new(1, -34, 0, 4)
-Close.BackgroundColor3 = Color3.fromRGB(50, 50, 57)
-Close.Text = "×"
-Close.TextColor3 = Color3.fromRGB(255, 75, 75)
-Close.TextSize = 20
-Close.Font = Enum.Font.GothamBold
-Close.Parent = Header
-
-local CloseCorner = Instance.new("UICorner")
-CloseCorner.CornerRadius = UDim.new(0, 6)
-CloseCorner.Parent = Close
-
--- =========================================
--- ОСНОВНАЯ НАСТРОЙКА
--- =========================================
-
-local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1, 0, 1, -34)
-Content.Position = UDim2.fromOffset(0, 34)
-Content.BackgroundTransparency = 1
-Content.Parent = Main
-
--- Текст слева
-local Heading = Instance.new("TextLabel")
-Heading.Position = UDim2.fromOffset(14, 10)
-Heading.Size = UDim2.new(1, -130, 0, 38)
-Heading.BackgroundTransparency = 1
-Heading.Text = "Отображение персонажей"
-Heading.TextColor3 = Color3.fromRGB(245, 245, 245)
-Heading.Font = Enum.Font.GothamBold
-Heading.TextSize = 13
-Heading.TextXAlignment = Enum.TextXAlignment.Left
-Heading.Parent = Content
-
--- Переключатель справа
-local Switch = Instance.new("TextButton")
-Switch.Size = UDim2.fromOffset(88, 30)
-Switch.Position = UDim2.new(1, -102, 0, 13)
-Switch.BackgroundColor3 = Color3.fromRGB(190, 45, 45)
-Switch.Text = ""
-Switch.AutoButtonColor = false
-Switch.Parent = Content
-
-local SwitchCorner = Instance.new("UICorner")
-SwitchCorner.CornerRadius = UDim.new(1, 0)
-SwitchCorner.Parent = Switch
-
--- Текст внутри переключателя
-local SwitchText = Instance.new("TextLabel")
-SwitchText.Size = UDim2.new(1, 0, 1, 0)
-SwitchText.BackgroundTransparency = 1
-SwitchText.Text = "ВЫКЛ"
-SwitchText.TextColor3 = Color3.new(1, 1, 1)
-SwitchText.Font = Enum.Font.GothamBold
-SwitchText.TextSize = 10
-SwitchText.Parent = Switch
-
--- Белый ползунок
-local Knob = Instance.new("Frame")
-Knob.Size = UDim2.fromOffset(22, 22)
-Knob.Position = UDim2.fromOffset(4, 4)
-Knob.BackgroundColor3 = Color3.new(1, 1, 1)
-Knob.BorderSizePixel = 0
-Knob.ZIndex = 3
-Knob.Parent = Switch
-
-local KnobCorner = Instance.new("UICorner")
-KnobCorner.CornerRadius = UDim.new(1, 0)
-KnobCorner.Parent = Knob
-
--- =========================================
--- ОПРЕДЕЛЕНИЕ РОЛЕЙ
--- =========================================
-
-local function getRole(player)
-
-    local role = player:GetAttribute("Role")
-
-    if typeof(role) ~= "string" then
-        local value = player:FindFirstChild("Role")
-
-        if value and value:IsA("StringValue") then
-            role = value.Value
-        end
-    end
-
-    if typeof(role) ~= "string" then
+local function normalizeRole(value)
+    if type(value) ~= "string" then
         return nil
     end
 
-    role = string.lower(role)
-
-    if role == "innocent"
-        or role == "невинный"
-        or role == "невинные" then
-
+    local role = string.lower(value)
+    if role == "innocent" or role == "невинный" or role == "невинные" then
         return "Innocent"
-
-    elseif role == "murderer"
-        or role == "killer"
-        or role == "убийца" then
-
+    elseif role == "murderer" or role == "killer" or role == "убийца" then
         return "Murderer"
-
-    elseif role == "sheriff"
-        or role == "шериф" then
-
+    elseif role == "sheriff" or role == "шериф" then
         return "Sheriff"
     end
 
     return nil
 end
 
--- =========================================
--- ПОДСВЕТКА
--- =========================================
+local function getRole(player)
+    local attribute = player:GetAttribute("Role")
+    local role = normalizeRole(attribute)
+    if role then
+        return role
+    end
+
+    local roleValue = player:FindFirstChild("Role")
+    if roleValue and roleValue:IsA("StringValue") then
+        return normalizeRole(roleValue.Value)
+    end
+
+    return nil
+end
+
+local function getHighlight(character)
+    local highlight = character:FindFirstChild(HIGHLIGHT_NAME)
+    if highlight and highlight:IsA("Highlight") then
+        return highlight
+    end
+    return nil
+end
 
 local function updatePlayer(player)
-
     if player == LocalPlayer then
         return
     end
@@ -231,9 +76,9 @@ local function updatePlayer(player)
         return
     end
 
-    local highlight = character:FindFirstChild("RoleHighlight")
+    local highlight = getHighlight(character)
 
-    if not ENABLED then
+    if not enabled then
         if highlight then
             highlight.Enabled = false
         end
@@ -252,7 +97,8 @@ local function updatePlayer(player)
 
     if not highlight then
         highlight = Instance.new("Highlight")
-        highlight.Name = "RoleHighlight"
+        highlight.Name = HIGHLIGHT_NAME
+        highlight.Adornee = character
         highlight.Parent = character
     end
 
@@ -261,268 +107,122 @@ local function updatePlayer(player)
     highlight.OutlineColor = color
     highlight.FillTransparency = 0.4
     highlight.OutlineTransparency = 0
-
-    -- Видимость сквозь стены
+    -- AlwaysOnTop draws through geometry. Use only in your own experience
+    -- where this display is intended and role information is authorized.
     highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 end
 
-local function updateAllPlayers()
-
+local function refreshAll()
     for _, player in ipairs(Players:GetPlayers()) do
         updatePlayer(player)
     end
 end
 
--- =========================================
--- ПЕРЕКЛЮЧАТЕЛЬ
--- =========================================
-
-local function updateSwitch()
-
-    local background
-    local knobPosition
-
-    if ENABLED then
-
-        background = Color3.fromRGB(30, 175, 85)
-        knobPosition = UDim2.new(1, -26, 0, 4)
-        SwitchText.Text = "ВКЛ"
-
-    else
-
-        background = Color3.fromRGB(190, 45, 45)
-        knobPosition = UDim2.fromOffset(4, 4)
-        SwitchText.Text = "ВЫКЛ"
-    end
-
-    TweenService:Create(
-        Switch,
-        TweenInfo.new(0.18, Enum.EasingStyle.Quad),
-        {BackgroundColor3 = background}
-    ):Play()
-
-    TweenService:Create(
-        Knob,
-        TweenInfo.new(0.18, Enum.EasingStyle.Quad),
-        {Position = knobPosition}
-    ):Play()
-
-    updateAllPlayers()
-end
-
-Switch.MouseButton1Click:Connect(function()
-    ENABLED = not ENABLED
-    updateSwitch()
-end)
-
--- =========================================
--- ОТСЛЕЖИВАНИЕ ИГРОКОВ
--- =========================================
-
-local function setupPlayer(player)
-
-    player.CharacterAdded:Connect(function()
-        task.wait(0.3)
-        updatePlayer(player)
-    end)
-
-    player:GetAttributeChangedSignal("Role"):Connect(function()
-        updatePlayer(player)
-    end)
-
-    local function watchRole(value)
-
-        if value:IsA("StringValue") then
-            value:GetPropertyChangedSignal("Value"):Connect(function()
-                updatePlayer(player)
+local function disconnectPlayerConnections(player)
+    local bucket = playerConnections[player]
+    if bucket then
+        for _, connection in ipairs(bucket) do
+            pcall(function()
+                connection:Disconnect()
             end)
         end
-
-        updatePlayer(player)
+        playerConnections[player] = nil
     end
+end
 
-    player.ChildAdded:Connect(function(child)
+local function watchPlayer(player)
+    disconnectPlayerConnections(player)
+    local bucket = {}
+    playerConnections[player] = bucket
+
+    trackConnection(player.CharacterAdded:Connect(function()
+        task.defer(updatePlayer, player)
+    end), bucket)
+
+    trackConnection(player:GetAttributeChangedSignal("Role"):Connect(function()
+        updatePlayer(player)
+    end), bucket)
+
+    trackConnection(player.ChildAdded:Connect(function(child)
         if child.Name == "Role" then
-            watchRole(child)
+            if child:IsA("StringValue") then
+                trackConnection(child:GetPropertyChangedSignal("Value"):Connect(function()
+                    updatePlayer(player)
+                end), bucket)
+            end
+            updatePlayer(player)
         end
-    end)
+    end), bucket)
 
-    player.ChildRemoved:Connect(function(child)
+    trackConnection(player.ChildRemoved:Connect(function(child)
         if child.Name == "Role" then
             updatePlayer(player)
         end
-    end)
+    end), bucket)
 
     local existingRole = player:FindFirstChild("Role")
-    if existingRole then
-        watchRole(existingRole)
+    if existingRole and existingRole:IsA("StringValue") then
+        trackConnection(existingRole:GetPropertyChangedSignal("Value"):Connect(function()
+            updatePlayer(player)
+        end), bucket)
     end
 
-    if player.Character then
-        updatePlayer(player)
+    updatePlayer(player)
+end
+
+local API = {}
+
+function API.SetEnabled(value)
+    enabled = value == true
+    refreshAll()
+end
+
+function API.GetEnabled()
+    return enabled
+end
+
+function API.Refresh()
+    refreshAll()
+end
+
+function API.Cleanup()
+    enabled = false
+
+    for player in pairs(playerConnections) do
+        disconnectPlayerConnections(player)
+    end
+
+    for _, connection in ipairs(connections) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+    table.clear(connections)
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        local character = player.Character
+        if character then
+            local highlight = character:FindFirstChild(HIGHLIGHT_NAME)
+            if highlight then
+                highlight:Destroy()
+            end
+        end
+    end
+
+    if _G.RoleVision == API then
+        _G.RoleVision = nil
     end
 end
+
+_G.RoleVision = API
 
 for _, player in ipairs(Players:GetPlayers()) do
-    setupPlayer(player)
+    watchPlayer(player)
 end
 
-Players.PlayerAdded:Connect(setupPlayer)
+trackConnection(Players.PlayerAdded:Connect(watchPlayer))
+trackConnection(Players.PlayerRemoving:Connect(function(player)
+    disconnectPlayerConnections(player)
+end))
 
--- =========================================
--- ПЕРЕТАСКИВАНИЕ
--- =========================================
-
-local activeDrag = nil
-
-local function beginDrag(object, input, callback)
-
-    if input.UserInputType ~= Enum.UserInputType.MouseButton1
-        and input.UserInputType ~= Enum.UserInputType.Touch then
-        return
-    end
-
-    activeDrag = {
-        object = object,
-        inputType = input.UserInputType,
-        startPointer = input.Position,
-        startPosition = object.Position,
-        moved = false,
-        callback = callback
-    }
-end
-
-UIS.InputChanged:Connect(function(input)
-
-    if not activeDrag then
-        return
-    end
-
-    local mouseMove =
-        activeDrag.inputType == Enum.UserInputType.MouseButton1
-        and input.UserInputType == Enum.UserInputType.MouseMovement
-
-    local touchMove =
-        activeDrag.inputType == Enum.UserInputType.Touch
-        and input.UserInputType == Enum.UserInputType.Touch
-
-    if not mouseMove and not touchMove then
-        return
-    end
-
-    local delta = input.Position - activeDrag.startPointer
-
-    if delta.Magnitude > 4 then
-        activeDrag.moved = true
-    end
-
-    local start = activeDrag.startPosition
-
-    activeDrag.object.Position = UDim2.new(
-        start.X.Scale,
-        start.X.Offset + delta.X,
-        start.Y.Scale,
-        start.Y.Offset + delta.Y
-    )
-end)
-
-UIS.InputEnded:Connect(function(input)
-
-    if not activeDrag then
-        return
-    end
-
-    local mouseEnd =
-        activeDrag.inputType == Enum.UserInputType.MouseButton1
-        and input.UserInputType == Enum.UserInputType.MouseButton1
-
-    local touchEnd =
-        activeDrag.inputType == Enum.UserInputType.Touch
-        and input.UserInputType == Enum.UserInputType.Touch
-
-    if not mouseEnd and not touchEnd then
-        return
-    end
-
-    local moved = activeDrag.moved
-    local callback = activeDrag.callback
-
-    activeDrag = nil
-
-    if not moved and callback then
-        callback()
-    end
-end)
-
-DragArea.InputBegan:Connect(function(input)
-    beginDrag(Main, input)
-end)
-
--- =========================================
--- OPEN PANEL
--- =========================================
-
-local Reopen = Instance.new("TextButton")
-Reopen.Name = "OpenPanel"
-Reopen.Size = UDim2.fromOffset(120, 36)
-Reopen.Position = Main.Position
-Reopen.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-Reopen.Text = "OPEN PANEL"
-Reopen.TextColor3 = Color3.new(1, 1, 1)
-Reopen.Font = Enum.Font.GothamBold
-Reopen.TextSize = 11
-Reopen.Visible = false
-Reopen.Parent = Gui
-
-local ReopenCorner = Instance.new("UICorner")
-ReopenCorner.CornerRadius = UDim.new(0, 8)
-ReopenCorner.Parent = Reopen
-
-local ReopenStroke = Instance.new("UIStroke")
-ReopenStroke.Color = Color3.fromRGB(70, 70, 80)
-ReopenStroke.Parent = Reopen
-
-local function openPanel()
-    Main.Position = Reopen.Position
-    Main.Visible = true
-    Reopen.Visible = false
-end
-
-Reopen.InputBegan:Connect(function(input)
-    beginDrag(Reopen, input, openPanel)
-end)
-
--- =========================================
--- СВЕРНУТЬ / РАЗВЕРНУТЬ
--- =========================================
-
-Minimize.MouseButton1Click:Connect(function()
-
-    MINIMIZED = not MINIMIZED
-    Content.Visible = not MINIMIZED
-
-    Main.Size = UDim2.fromOffset(
-        370,
-        MINIMIZED and 34 or 96
-    )
-
-    Minimize.Text = MINIMIZED and "+" or "−"
-end)
-
--- =========================================
--- ЗАКРЫТЬ
--- =========================================
-
-Close.MouseButton1Click:Connect(function()
-    Reopen.Position = Main.Position
-    Main.Visible = false
-    Reopen.Visible = true
-end)
-
--- =========================================
--- ЗАПУСК
--- =========================================
-
-updateSwitch()
-
-print("ROLE VISION LOADED")
+print("RoleVision visual module loaded. Role info must be available to the client.")
