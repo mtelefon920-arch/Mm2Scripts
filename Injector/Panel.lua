@@ -1,5 +1,5 @@
 -- Panel.lua
--- ROLE VISION interface + Speed + Jump + Fly + Noclip + CoinFarm
+-- ROLE VISION interface + Speed + Jump + Fly + Noclip + CoinFarm + CoinHighlight
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -34,7 +34,7 @@ if oldGui then
 end
 
 local PANEL_WIDTH = 370
-local EXPANDED_HEIGHT = 386
+local EXPANDED_HEIGHT = 420
 local MINIMIZED_HEIGHT = 34
 
 local enabled = controller and controller.GetEnabled() or false
@@ -44,6 +44,7 @@ local flyEnabled = (flyController and flyController.GetEnabled()) or false
 local flySpeedValue = (flyController and flyController.GetSpeed()) or 50
 local noclipEnabled = (noclipController and noclipController.GetEnabled()) or false
 local coinFarmEnabled = (coinFarmController and coinFarmController.GetEnabled()) or false
+local coinHighlightEnabled = (coinFarmController and coinFarmController.GetHighlightEnabled and coinFarmController.GetHighlightEnabled()) or false
 
 local minimized = false
 local activeSlider = nil
@@ -496,6 +497,53 @@ coinLabel.TextSize = 13
 coinLabel.TextXAlignment = Enum.TextXAlignment.Left
 coinLabel.Parent = content
 
+-- Separator 6
+local separator6 = Instance.new("Frame")
+separator6.Size = UDim2.new(1, -28, 0, 1)
+separator6.Position = UDim2.fromOffset(14, 336)
+separator6.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator6.BorderSizePixel = 0
+separator6.Parent = content
+
+-- Row 7: Coin Highlight
+local coinHighlightCheckbox = Instance.new("TextButton")
+coinHighlightCheckbox.Name = "CoinHighlightCheckbox"
+coinHighlightCheckbox.Size = UDim2.fromOffset(24, 24)
+coinHighlightCheckbox.Position = UDim2.fromOffset(14, 348)
+coinHighlightCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+coinHighlightCheckbox.Text = ""
+coinHighlightCheckbox.AutoButtonColor = false
+coinHighlightCheckbox.Parent = content
+
+local coinHighlightCorner = Instance.new("UICorner")
+coinHighlightCorner.CornerRadius = UDim.new(0, 5)
+coinHighlightCorner.Parent = coinHighlightCheckbox
+
+local coinHighlightStroke = Instance.new("UIStroke")
+coinHighlightStroke.Color = Color3.fromRGB(80, 80, 95)
+coinHighlightStroke.Thickness = 1
+coinHighlightStroke.Parent = coinHighlightCheckbox
+
+local coinHighlightMark = Instance.new("TextLabel")
+coinHighlightMark.Size = UDim2.new(1, 0, 1, 0)
+coinHighlightMark.BackgroundTransparency = 1
+coinHighlightMark.Text = ""
+coinHighlightMark.TextColor3 = Color3.new(1, 1, 1)
+coinHighlightMark.Font = Enum.Font.GothamBold
+coinHighlightMark.TextSize = 16
+coinHighlightMark.Parent = coinHighlightCheckbox
+
+local coinHighlightLabel = Instance.new("TextLabel")
+coinHighlightLabel.Position = UDim2.fromOffset(46, 348)
+coinHighlightLabel.Size = UDim2.fromOffset(200, 24)
+coinHighlightLabel.BackgroundTransparency = 1
+coinHighlightLabel.Text = "Подсветка монет"
+coinHighlightLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+coinHighlightLabel.Font = Enum.Font.GothamBold
+coinHighlightLabel.TextSize = 13
+coinHighlightLabel.TextXAlignment = Enum.TextXAlignment.Left
+coinHighlightLabel.Parent = content
+
 -- OPEN PANEL button
 local reopen = Instance.new("TextButton")
 reopen.Name = "OpenPanel"
@@ -585,6 +633,16 @@ local function renderCoinFarmCheckbox()
     end
 end
 
+local function renderCoinHighlightCheckbox()
+    if coinHighlightEnabled then
+        coinHighlightCheckbox.BackgroundColor3 = Color3.fromRGB(30, 175, 85)
+        coinHighlightMark.Text = "✓"
+    else
+        coinHighlightCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+        coinHighlightMark.Text = ""
+    end
+end
+
 local function setEnabled(value)
     enabled = value == true
     controller = _G.RoleVision or controller
@@ -649,6 +707,15 @@ local function setCoinFarmEnabled(value)
     renderCoinFarmCheckbox()
 end
 
+local function setCoinHighlightEnabled(value)
+    coinHighlightEnabled = value == true
+    coinFarmController = _G.CoinFarmController or coinFarmController
+    if coinFarmController and type(coinFarmController.SetHighlightEnabled) == "function" then
+        coinFarmController.SetHighlightEnabled(coinHighlightEnabled)
+    end
+    renderCoinHighlightCheckbox()
+end
+
 toggle.MouseButton1Click:Connect(function()
     setEnabled(not enabled)
 end)
@@ -667,6 +734,10 @@ end)
 
 coinCheckbox.MouseButton1Click:Connect(function()
     setCoinFarmEnabled(not coinFarmEnabled)
+end)
+
+coinHighlightCheckbox.MouseButton1Click:Connect(function()
+    setCoinHighlightEnabled(not coinHighlightEnabled)
 end)
 
 local function updateSliderFromX(track, maxValue, callback, x)
@@ -805,4 +876,5 @@ renderJumpSlider(jumpValue)
 renderFlyCheckbox()
 renderNoclipCheckbox()
 renderCoinFarmCheckbox()
-print("RoleVision panel loaded (speed + jump + fly + noclip + coin farm).")
+renderCoinHighlightCheckbox()
+print("RoleVision panel loaded (speed + jump + fly + noclip + coin farm + coin highlight).")

@@ -1,7 +1,8 @@
 -- Injector/CoinFarm.lua
--- Автосбор монет в MM2 через firetouchinterest.
+-- Авто-сбор монет в MM2 с полётом к цели и подсветкой.
 
 local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
@@ -11,8 +12,20 @@ if _G.CoinFarmController and type(_G.CoinFarmController.Cleanup) == "function" t
 end
 
 local enabled = false
+local highlightEnabled = false
+local flyingToCoin = false
+local activeTween = nil
+local lastFarmTime = 0
 local loopConnection = nil
 local collectedCount = 0
+local coinHighlights = {}
+
+-- Скорость полёта к монете (studs/sec)
+local FLY_SPEED = 25
+-- Интервал между попытками (сек)
+local FARM_INTERVAL = 0.25
+-- Максимальная дистанция поиска монет (studs)
+local SEARCH_RADIUS = 500
 
 local function getHRP()
     local character = LocalPlayer.Character
@@ -20,20 +33,38 @@ local function getHRP()
     return character:FindFirstChild("HumanoidRootPart")
 end
 
-local function findCoins()
-    local coins = {}
+local function getCoinContainer()
+    -- Приоритетный путь для MM2
+    local normal = workspace:FindFirstChild("Normal")
+    if normal then
+        local cc = normal:FindFirstChild("CoinContainer")
+        if cc then return cc end
+    end
 
-    local coinContainer = workspace:FindFirstChild("CoinContainer")
-    if coinContainer then
-        for _, coin in ipairs(coinContainer:GetChildren()) do
-            if coin:IsA("BasePart") and coin.Name == "Coin" then
-                table.insert(coins, coin)
-            end
+    local cc = workspace:FindFirstChild("CoinContainer")
+    if cc then return cc end
+
+    -- Поиск по всем потомкам (на случай нестандартных карт)
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj.Name == "CoinContainer" and obj:IsA("Folder") then
+            return obj
         end
-    else
-        for _, obj in ipairs(workspace:GetDescendants()) do
-            if obj:IsA("BasePart") and string.lower(obj.Name):find("coin") then
-                table.insert(coins, obj)
+    end
+
+    return nil
+end
+
+local function getCoinParts()
+    local container = getCoinContainer()
+    if not container then return {} end
+
+    local coins = {}
+    for _, child in ipairs(container:GetChildren()) do
+        if child:IsA("BasePart") then
+            -- В MM2 монеты могут называться "Coin", "Snowflake" и т.д.
+            local name = string.lower(child.Name)
+            if name:find("coin") or name:find("snow") or name:find("flake") then
+                table.insert(coins, child)
             end
         end
     end
@@ -41,16 +72,104 @@ local function findCoins()
     return coins
 end
 
-local function touchCoin(coin, hrp)
-    if not coin or not hrp or not coin.Parent then return end
+local function getNearestCoin(hrp)
+    local coins = getCoinParts()
+    local nearest, minDist = nil, SEARCH_RADIUS
 
-    -- firetouchinterest: сначала начало касания (0), затем конец (1)
-    pcall(function()
-        firetouchinterest(hrp, coin, 0)
-        firetouchinterest(hrp, coin, 1)
+    for _, coin in ipairs(coins) do
+        if coin.Parent then
+            local dist = (hrp.Position - coin.Position).Magnitude
+            if dist < minDist then
+                minDist = dist
+                nearest = coin
+            end
+        end
+    end
+
+    return nearest, minDist
+end
+
+local function clearHighlights()
+    for coin, hl in pairs(coinHighlights) do
+        if hl then
+            pcall(function() hl:Destroy() end)
+        end
+    end
+    table.clear(coinHighlights)
+end
+
+local function updateHighlights()
+    if not highlightEnabled then
+        clearHighlights()
+        return
+    end
+
+    local coins = getCoinParts()
+    local activeSet = {}
+
+    for _, coin in ipairs(coins) do
+        activeSet[coin] = true
+
+        if not coinHighlights[coin] then
+            local hl = Instance.new("Highlight")
+            hl.Name = "CoinFarmHighlight"
+            hl.Adornee = coin
+            hl.FillColor = Color3.fromRGB(255, 220, 50)
+            hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+            hl.FillTransparency = 0.4
+            hl.OutlineTransparency = 0
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = coin
+            coinHighlights[coin] = hl
+        end
+    end
+
+    -- Удаляем подсветку с собранных/исчезнувших монет
+    for coin, hl in pairs(coinHighlights) do
+        if not activeSet[coin] or not coin.Parent then
+            pcall(function() hl:Destroy() end)
+            coinHighlights[coin] = nil
+        end
+    end
+end
+
+local function flyToCoin(coin, hrp)
+    if flyingToCoin or not coin or not hrp then return end
+
+    flyingToCoin = true
+
+    local dist = (hrp.Position - coin.Position).Magnitude
+    if dist < 2 then
+        -- Уже рядом — просто касаемся
+        pcall(function()
+            firetouchinterest(hrp, coin, 0)
+            firetouchinterest(hrp, coin, 1)
+        end)
+        flyingToCoin = false
+        return
+    end
+
+    local duration = math.clamp(dist / FLY_SPEED, 0.15, 2)
+    local goal = { CFrame = CFrame.new(coin.Position) }
+
+    activeTween = TweenService:Create(
+        hrp,
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        goal
+    )
+
+    activeTween:Play()
+    activeTween.Completed:Connect(function()
+        if coin and coin.Parent then
+            pcall(function()
+                firetouchinterest(hrp, coin, 0)
+                firetouchinterest(hrp, coin, 1)
+            end)
+            collectedCount += 1
+        end
+        flyingToCoin = false
+        activeTween = nil
     end)
-
-    collectedCount += 1
 end
 
 local function startLoop()
@@ -62,14 +181,18 @@ local function startLoop()
     loopConnection = RunService.Heartbeat:Connect(function()
         if not enabled then return end
 
+        local now = tick()
+        if now - lastFarmTime < FARM_INTERVAL then return end
+        lastFarmTime = now
+
         local hrp = getHRP()
         if not hrp then return end
 
-        local coins = findCoins()
-        for _, coin in ipairs(coins) do
-            if coin.Parent then
-                touchCoin(coin, hrp)
-            end
+        if flyingToCoin then return end
+
+        local coin, dist = getNearestCoin(hrp)
+        if coin then
+            flyToCoin(coin, hrp)
         end
     end)
 end
@@ -78,6 +201,7 @@ local API = {}
 
 function API.SetEnabled(value)
     enabled = value == true
+
     if enabled then
         startLoop()
     else
@@ -85,11 +209,29 @@ function API.SetEnabled(value)
             loopConnection:Disconnect()
             loopConnection = nil
         end
+        if activeTween then
+            activeTween:Cancel()
+            activeTween = nil
+        end
+        flyingToCoin = false
     end
 end
 
 function API.GetEnabled()
     return enabled
+end
+
+function API.SetHighlightEnabled(value)
+    highlightEnabled = value == true
+    if not highlightEnabled then
+        clearHighlights()
+    else
+        updateHighlights()
+    end
+end
+
+function API.GetHighlightEnabled()
+    return highlightEnabled
 end
 
 function API.GetCollected()
@@ -101,11 +243,8 @@ function API.ResetCounter()
 end
 
 function API.Cleanup()
-    enabled = false
-    if loopConnection then
-        loopConnection:Disconnect()
-        loopConnection = nil
-    end
+    API.SetEnabled(false)
+    API.SetHighlightEnabled(false)
 
     if _G.CoinFarmController == API then
         _G.CoinFarmController = nil
@@ -114,13 +253,4 @@ end
 
 _G.CoinFarmController = API
 
-local charConn = LocalPlayer.CharacterAdded:Connect(function()
-    task.defer(function()
-        task.wait(0.2)
-        if enabled then
-            startLoop()
-        end
-    end)
-end)
-
-print("CoinFarm controller loaded (firetouchinterest).")
+print("CoinFarm controller loaded (tween fly + highlight).")
