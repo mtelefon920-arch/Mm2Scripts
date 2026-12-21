@@ -1,6 +1,7 @@
 -- Injector/CoinFarm.lua
 -- Автофарм Snow Tokens (ServerCoinPart / CoinVisual)
--- Прямой полёт к монете, без сброса курса, фильтр улетающих/новых монет, ресет каждые 50
+-- Долетает до самой снежинки, подтверждает сбор (счётчик/исчезновение/взлёт),
+-- курс в полёте не сбрасывает, ресет каждые 50 монет.
 
 local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
@@ -17,16 +18,19 @@ local enabled = false
 local highlightEnabled = false
 
 local coins = {}
-local ignoredCoins = {}      -- [part] = true (навсегда, пока монета существует)
-local coinFirstSeen = {}     -- [part] = tick()
-local coinInitialY = {}      -- [part] = number
-local coinDebounce = {}
+local ignoredCoins = {}      -- [part] = true только после подтверждения/взлёта
+local coinFirstSeen = {}
+local coinBaseY = {}
 local lastHighlight = 0
 local collectedCount = 0
 local resetting = false
 
 local currentTarget = nil
 local flying = false
+local touching = false
+local touchStart = nil
+local touchSnapshot = nil
+local touchBaseY = nil
 local loopConn = nil
 local renderConn = nil
 local addedConn = nil
@@ -36,13 +40,19 @@ local charConn = nil
 local FLY_SPEED = 20
 local HIGHLIGHT_INTERVAL = 0.5
 local RESET_AFTER = 50
-local SPAWN_DELAY = 0.6      -- ждём появления/приземления новой монеты
-local ARRIVE_DISTANCE = 4
+local SPAWN_DELAY = 0.6
+local ARRIVE_DISTANCE = 1.5      -- долетаем почти в центр снежинки
+local TOUCH_RANGE = 2.5          -- начинаем касаться с этого расстояния
+local TOUCH_TIMEOUT = 0.45       -- если не собралось за это время — пробуем ещё
 local MAX_DISTANCE = 300
-local UPWARD_LIMIT = 4       -- если монета поднялась выше начальной Y на 4+ — она уже собрана (анимация)
+local FLY_UP_IGNORE = 2.5        -- если монета улетела выше базы на 2.5+ — она уже собрана
 
 local adornGui = nil
 local adornments = {}
+
+local ensureLoop
+local startFlightLoop
+local doReset
 
 local function getHRP()
     local char = LocalPlayer.Character
@@ -66,6 +76,51 @@ local function isInLobby()
     return false
 end
 
+-- =========================================
+-- СЧЁТЧИК (атрибуты игрока + leaderstats)
+-- =========================================
+
+local function getCounters()
+    local result = {}
+    local ok, attrs = pcall(function()
+        return LocalPlayer:GetAttributes()
+    end)
+    if ok and type(attrs) == "table" then
+        for k, v in pairs(attrs) do
+            if type(v) == "number" then
+                result["attr:" .. tostring(k)] = v
+            end
+        end
+    end
+
+    local stats = LocalPlayer:FindFirstChild("leaderstats")
+    if stats then
+        for _, ch in ipairs(stats:GetChildren()) do
+            if ch:IsA("IntValue") or ch:IsA("NumberValue") then
+                result["stat:" .. ch.Name] = ch.Value
+            end
+        end
+    end
+
+    return result
+end
+
+local function counterIncreased(before)
+    if not before then return false end
+    local now = getCounters()
+    for key, val in pairs(now) do
+        local old = before[key]
+        if old and val > old then
+            return true, key, old, val
+        end
+    end
+    return false
+end
+
+-- =========================================
+-- МОНЕТЫ
+-- =========================================
+
 local function getVisual(coinPart)
     local visual = coinPart:FindFirstChild("CoinVisual")
     if visual and visual:IsA("BasePart") then
@@ -79,11 +134,49 @@ local function getVisual(coinPart)
     return coinPart
 end
 
+local function getTouchParts(coin, visual)
+    local parts = {}
+    local seen = {}
+
+    local function addPart(p)
+        if p and p:IsA("BasePart") and not seen[p] then
+            seen[p] = true
+            table.insert(parts, p)
+        end
+    end
+
+    addPart(coin)
+    addPart(visual)
+    if visual then
+        for _, d in ipairs(visual:GetDescendants()) do
+            if d:IsA("BasePart") then addPart(d) end
+        end
+    end
+    if coin and coin ~= visual then
+        for _, d in ipairs(coin:GetDescendants()) do
+            if d:IsA("BasePart") then addPart(d) end
+        end
+    end
+
+    return parts
+end
+
+local function fireTouches(hrp, coin, visual)
+    if not hrp then return end
+    hrp.CanTouch = true
+    local parts = getTouchParts(coin, visual)
+    for _, p in ipairs(parts) do
+        pcall(function()
+            firetouchinterest(hrp, p, 0)
+            firetouchinterest(hrp, p, 1)
+        end)
+    end
+end
+
 local function registerCoin(part)
     if not part or not part:IsA("BasePart") then return end
     if not coinFirstSeen[part] then
         coinFirstSeen[part] = tick()
-        coinInitialY[part] = part.Position.Y
     end
 end
 
@@ -100,8 +193,45 @@ local function refreshCoins()
     coins = list
 end
 
--- Проверка: можно ли ещё собирать эту монету
-local function isCoinValid(coin)
+local function isFlyingUp(coin, visual)
+    local base = coinBaseY[coin]
+    if not base then return false end
+
+    local yCoin = coin.Position.Y
+    local yVisual = visual and visual.Position.Y or yCoin
+    if math.max(yCoin, yVisual) > base + FLY_UP_IGNORE then
+        return true
+    end
+
+    local v = coin.AssemblyLinearVelocity
+    if v and v.Y > 6 then
+        return true
+    end
+    if visual then
+        local vv = visual.AssemblyLinearVelocity
+        if vv and vv.Y > 6 then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function updateBaseY()
+    local now = tick()
+    for _, coin in ipairs(coins) do
+        if coin and coin.Parent and not coinBaseY[coin] and not ignoredCoins[coin] then
+            local seen = coinFirstSeen[coin]
+            if seen and (now - seen) >= SPAWN_DELAY then
+                local visual = getVisual(coin)
+                local y = math.min(coin.Position.Y, visual and visual.Position.Y or coin.Position.Y)
+                coinBaseY[coin] = y
+            end
+        end
+    end
+end
+
+local function isCoinAvailable(coin)
     if not coin or not coin.Parent then return false end
     if ignoredCoins[coin] then return false end
 
@@ -109,22 +239,13 @@ local function isCoinValid(coin)
     if not visual or not visual.Parent then return false end
     if ignoredCoins[visual] then return false end
 
-    -- 1. Задержка для только что заспавнившейся монеты
     local seen = coinFirstSeen[coin]
-    if seen and (tick() - seen) < SPAWN_DELAY then
+    if not seen or (tick() - seen) < SPAWN_DELAY then
         return false
     end
 
-    -- 2. Монета улетает вверх (уже собрана / анимация)
-    local initY = coinInitialY[coin]
-    if initY and coin.Position.Y > initY + UPWARD_LIMIT then
-        ignoredCoins[coin] = true
-        ignoredCoins[visual] = true
-        return false
-    end
-
-    local vel = coin.AssemblyLinearVelocity
-    if vel and vel.Y > 8 then
+    -- Если монета уже улетает вверх (собрана кем-то) — игнорируем
+    if isFlyingUp(coin, visual) then
         ignoredCoins[coin] = true
         ignoredCoins[visual] = true
         return false
@@ -136,7 +257,7 @@ end
 local function getNearestCoin(hrp)
     local nearest, minDist = nil, math.huge
     for _, coin in ipairs(coins) do
-        if isCoinValid(coin) then
+        if isCoinAvailable(coin) then
             local dist = (hrp.Position - coin.Position).Magnitude
             if dist < minDist then
                 minDist = dist
@@ -151,7 +272,7 @@ local function getNearestCoin(hrp)
 end
 
 -- =========================================
--- ПОДСВЕТКА
+-- ПОДСВЕТКА (аккуратная, без огромного куба)
 -- =========================================
 
 local function getAdornGui()
@@ -186,7 +307,7 @@ local function updateHighlights()
     local active = {}
 
     for _, coin in ipairs(coins) do
-        if isCoinValid(coin) then
+        if isCoinAvailable(coin) then
             local visual = getVisual(coin)
             if visual and visual.Parent then
                 active[visual] = true
@@ -198,7 +319,7 @@ local function updateHighlights()
                     adorn.ZIndex = 5
                     adorn.Transparency = 0.15
                     adorn.Color3 = Color3.fromRGB(80, 210, 255)
-                    adorn.Size = visual.Size + Vector3.new(1.2, 1.2, 1.2)
+                    adorn.Size = visual.Size + Vector3.new(0.3, 0.3, 0.3) -- плотно по снежинке
                     adorn.Parent = gui
                     adornments[visual] = adorn
                 end
@@ -215,35 +336,45 @@ local function updateHighlights()
 end
 
 -- =========================================
--- ПОЛЁТ И СБОР
+-- ПОЛЁТ И СБОР С ПОДТВЕРЖДЕНИЕМ
 -- =========================================
 
-local function stopFlight(unanchor)
+local function restorePhysics()
     flying = false
+    touching = false
+    touchStart = nil
+    touchSnapshot = nil
+    touchBaseY = nil
     currentTarget = nil
 
-    if unanchor then
-        local hrp = getHRP()
-        if hrp then hrp.Anchored = false end
-        local hum = getHumanoid()
-        if hum then hum.PlatformStand = false end
+    local hrp = getHRP()
+    if hrp then
+        hrp.Anchored = false
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+    local hum = getHumanoid()
+    if hum then
+        hum.PlatformStand = false
     end
 end
 
 local function clearMemory()
     table.clear(ignoredCoins)
-    table.clear(coinDebounce)
     table.clear(coinFirstSeen)
-    table.clear(coinInitialY)
+    table.clear(coinBaseY)
     currentTarget = nil
+    touching = false
+    touchStart = nil
+    touchSnapshot = nil
+    touchBaseY = nil
     refreshCoins()
 end
 
-local function doReset()
+doReset = function()
     if resetting then return end
     resetting = true
 
-    stopFlight(true)
+    restorePhysics()
     collectedCount = 0
 
     task.spawn(function()
@@ -265,62 +396,33 @@ local function doReset()
     end)
 end
 
-local function collectCoin(coin, hrp)
-    if not coin or not hrp or not coin.Parent then return false end
-    if ignoredCoins[coin] then return false end
-
-    local now = tick()
-    if coinDebounce[coin] and (now - coinDebounce[coin]) < 0.3 then
-        return false
-    end
-    coinDebounce[coin] = now
-
-    local visual = getVisual(coin)
-
-    -- Сразу помечаем собранной навсегда, чтобы не гнаться за анимацией
-    ignoredCoins[coin] = true
-    if visual then ignoredCoins[visual] = true end
-
-    -- Оказываемся точно в хитбоксе монеты
-    hrp.Anchored = true
-    hrp.CFrame = CFrame.new(coin.Position)
-
-    pcall(function()
-        firetouchinterest(hrp, coin, 0)
-        firetouchinterest(hrp, coin, 1)
-        if visual and visual ~= coin then
-            firetouchinterest(hrp, visual, 0)
-            firetouchinterest(hrp, visual, 1)
-        end
-    end)
-
-    if visual and adornments[visual] then
-        pcall(function() adornments[visual]:Destroy() end)
-        adornments[visual] = nil
+local function confirmCollected(coin, visual)
+    -- 1. Исчезла
+    if not coin.Parent or not visual.Parent then
+        return true
     end
 
-    collectedCount += 1
-
-    -- Сбрасываем текущую цель, но физику (Anchored/PlatformStand) оставляем включённой,
-    -- чтобы сразу без падения перейти к следующей монете
-    flying = false
-    currentTarget = nil
-
-    if collectedCount >= RESET_AFTER then
-        doReset()
+    -- 2. Улетела вверх после нашего касания
+    if touchBaseY and math.max(coin.Position.Y, visual.Position.Y) > touchBaseY + 1.5 then
+        return true
     end
 
-    return true
+    -- 3. Увеличился счётчик (атрибуты/leaderstats)
+    if counterIncreased(touchSnapshot) then
+        return true
+    end
+
+    return false
 end
 
-local function startFlightLoop()
+startFlightLoop = function()
     if renderConn and renderConn.Connected then return end
 
     renderConn = RunService.RenderStepped:Connect(function(dt)
         if resetting then return end
 
         if not enabled then
-            if flying then stopFlight(true) end
+            if flying or touching then restorePhysics() end
             return
         end
 
@@ -328,66 +430,123 @@ local function startFlightLoop()
             return
         end
 
-        -- Если цель исчезла или оказалась уже собранной (улетела) — бросаем её
         if not currentTarget.Parent or ignoredCoins[currentTarget] then
-            stopFlight(false)
-            return
-        end
-
-        -- Если цель начала улетать вверх (кто-то собрал раньше) — бросаем
-        local initY = coinInitialY[currentTarget]
-        if initY and currentTarget.Position.Y > initY + UPWARD_LIMIT then
-            ignoredCoins[currentTarget] = true
-            stopFlight(false)
+            restorePhysics()
             return
         end
 
         local hrp = getHRP()
         if not hrp then
-            stopFlight(true)
+            restorePhysics()
             return
         end
 
         if isInLobby() then
-            stopFlight(true)
+            restorePhysics()
             return
         end
 
         local hum = getHumanoid()
         local visual = getVisual(currentTarget)
         if not visual or not visual.Parent then
-            stopFlight(false)
+            restorePhysics()
             return
-        end
-
-        if not flying then
-            flying = true
-            hrp.Anchored = true
-            if hum then hum.PlatformStand = true end
         end
 
         local targetPos = visual.Position
         local diff = targetPos - hrp.Position
         local dist = diff.Magnitude
 
-        if dist <= ARRIVE_DISTANCE then
-            collectCoin(currentTarget, hrp)
+        if dist > TOUCH_RANGE then
+            -- Фаза полёта: держим Anchored и летим ровно к снежинке
+            touching = false
+            touchStart = nil
+            touchSnapshot = nil
+            touchBaseY = nil
+
+            if not flying then
+                flying = true
+                hrp.Anchored = true
+                if hum then hum.PlatformStand = true end
+            end
+
+            local step = math.min(dist, FLY_SPEED * dt)
+            local newPos = hrp.Position + diff.Unit * step
+            hrp.CFrame = CFrame.new(newPos, newPos + hrp.CFrame.LookVector)
             return
         end
 
-        -- Прямой плавный полёт к монете со скоростью FLY_SPEED
-        local step = math.min(dist, FLY_SPEED * dt)
-        local newPos = hrp.Position + diff.Unit * step
-        hrp.CFrame = CFrame.new(newPos, newPos + hrp.CFrame.LookVector)
+        -- Фаза касания: снимаем Anchored, чтобы сработал физический Touched + firetouchinterest
+        flying = false
+        if not touching then
+            touching = true
+            touchStart = tick()
+            touchSnapshot = getCounters()
+            touchBaseY = math.min(currentTarget.Position.Y, visual.Position.Y)
+
+            hrp.Anchored = false
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if hum then hum.PlatformStand = false end
+        end
+
+        -- Держим персонажа в самой снежинке
+        hrp.CFrame = CFrame.new(targetPos)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+
+        -- Прожимаем касание по всем частям (Coin_Server, CoinVisual и её меши)
+        fireTouches(hrp, currentTarget, visual)
+
+        -- Проверяем, реально ли собралась монета
+        if confirmCollected(currentTarget, visual) then
+            ignoredCoins[currentTarget] = true
+            ignoredCoins[visual] = true
+            collectedCount += 1
+
+            -- Подсветку с собранной убираем
+            if adornments[visual] then
+                pcall(function() adornments[visual]:Destroy() end)
+                adornments[visual] = nil
+            end
+
+            -- Сбрасываем цель, чтобы сразу взять следующую
+            touching = false
+            touchStart = nil
+            touchSnapshot = nil
+            touchBaseY = nil
+            currentTarget = nil
+
+            if collectedCount >= RESET_AFTER then
+                doReset()
+            else
+                -- Остаёмся в воздухе, но снимаем привязку на случай отсутствия монет рядом;
+                -- next coin подхватится в Heartbeat
+                hrp.Anchored = false
+                if hum then hum.PlatformStand = false end
+            end
+            return
+        end
+
+        -- Если долго не собирается (0.45 сек) — не игнорируем, а пробуем ещё:
+        -- чуть смещаемся в центр Coin_Server и продолжаем прожимать
+        if tick() - touchStart > TOUCH_TIMEOUT then
+            touchStart = tick()
+            hrp.CFrame = CFrame.new(currentTarget.Position)
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            fireTouches(hrp, currentTarget, visual)
+        end
     end)
 end
 
-local function ensureLoop()
+ensureLoop = function()
     if not (loopConn and loopConn.Connected) then
         loopConn = RunService.Heartbeat:Connect(function()
             if resetting then return end
 
             local now = tick()
+            updateBaseY()
 
             if highlightEnabled and (now - lastHighlight >= HIGHLIGHT_INTERVAL) then
                 lastHighlight = now
@@ -395,34 +554,35 @@ local function ensureLoop()
             end
 
             if not enabled then
-                if flying then stopFlight(true) end
+                if flying or touching then restorePhysics() end
                 return
             end
 
             if isInLobby() then
-                if flying then stopFlight(true) end
+                if flying or touching then restorePhysics() end
                 return
             end
 
             local hrp = getHRP()
             if not hrp then
-                if flying then stopFlight(true) end
+                if flying or touching then restorePhysics() end
                 return
             end
 
-            -- Выбираем новую цель ТОЛЬКО если сейчас никуда не летим
-            -- (курс в полёте не сбрасывается)
-            if not currentTarget and not flying then
+            -- Выбор новой цели ТОЛЬКО если сейчас нет цели.
+            -- В полёте курс не сбрасывается.
+            if not currentTarget then
                 local nearest = getNearestCoin(hrp)
                 if nearest then
                     currentTarget = nearest
-                    flying = true
-                    hrp.Anchored = true
-                    local hum = getHumanoid()
-                    if hum then hum.PlatformStand = true end
+                    flying = false
+                    touching = false
+                    touchStart = nil
+                    touchSnapshot = nil
+                    touchBaseY = nil
                     startFlightLoop()
                 else
-                    -- Монет рядом нет — возвращаем физику
+                    -- Монет нет — возвращаем физику, чтобы персонаж не висел
                     if hrp.Anchored then hrp.Anchored = false end
                     local hum = getHumanoid()
                     if hum then hum.PlatformStand = false end
@@ -436,7 +596,7 @@ end
 
 local function stopLoopIfIdle()
     if not enabled and not highlightEnabled then
-        if flying then stopFlight(true) end
+        if flying or touching then restorePhysics() end
         if loopConn and loopConn.Connected then loopConn:Disconnect() end
         loopConn = nil
         if renderConn and renderConn.Connected then renderConn:Disconnect() end
@@ -444,7 +604,7 @@ local function stopLoopIfIdle()
     end
 end
 
--- Слушаем CollectionService
+-- CollectionService события
 addedConn = CollectionService:GetInstanceAddedSignal("ServerCoinPart"):Connect(function(part)
     registerCoin(part)
     refreshCoins()
@@ -453,14 +613,13 @@ end)
 removedConn = CollectionService:GetInstanceRemovedSignal("ServerCoinPart"):Connect(function(part)
     ignoredCoins[part] = nil
     coinFirstSeen[part] = nil
-    coinInitialY[part] = nil
-    coinDebounce[part] = nil
+    coinBaseY[part] = nil
     refreshCoins()
 end)
 
--- После респавна сбрасываем память и продолжаем сбор
+-- Респавн: очищаем память и продолжаем
 charConn = LocalPlayer.CharacterAdded:Connect(function()
-    stopFlight(true)
+    restorePhysics()
     task.defer(function()
         task.wait(0.2)
         resetting = false
@@ -485,7 +644,7 @@ function API.SetEnabled(value)
         refreshCoins()
         ensureLoop()
     else
-        stopFlight(true)
+        restorePhysics()
         stopLoopIfIdle()
     end
 end
@@ -516,7 +675,7 @@ function API.Cleanup()
     enabled = false
     highlightEnabled = false
     resetting = false
-    stopFlight(true)
+    restorePhysics()
     clearAdornments()
     if loopConn and loopConn.Connected then loopConn:Disconnect() end
     loopConn = nil
@@ -531,4 +690,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm v11 loaded: direct flight, locked course, filters flying/spawning coins, 50 reset.")
+print("CoinFarm v12 loaded: touch confirm via counter/fly-up/disappear, tight highlight, locked course.")
