@@ -1,6 +1,4 @@
 -- Injector/CoinFarm.lua
--- Авто-сбор монет в MM2 с полётом к цели и подсветкой.
-
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
@@ -20,11 +18,8 @@ local loopConnection = nil
 local collectedCount = 0
 local coinHighlights = {}
 
--- Скорость полёта к монете (studs/sec)
 local FLY_SPEED = 25
--- Интервал между попытками (сек)
 local FARM_INTERVAL = 0.25
--- Максимальная дистанция поиска монет (studs)
 local SEARCH_RADIUS = 500
 
 local function getHRP()
@@ -34,17 +29,18 @@ local function getHRP()
 end
 
 local function getCoinContainer()
-    -- Приоритетный путь для MM2
-    local normal = workspace:FindFirstChild("Normal")
-    if normal then
-        local cc = normal:FindFirstChild("CoinContainer")
-        if cc then return cc end
+    -- НОВЫЙ ПУТЬ: ищем объект карты с атрибутом MapID
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if obj:GetAttribute("MapID") and obj:FindFirstChild("CoinContainer") then
+            return obj.CoinContainer
+        end
     end
 
+    -- Старый путь (на всякий случай)
     local cc = workspace:FindFirstChild("CoinContainer")
     if cc then return cc end
 
-    -- Поиск по всем потомкам (на случай нестандартных карт)
+    -- Глубокий поиск
     for _, obj in ipairs(workspace:GetDescendants()) do
         if obj.Name == "CoinContainer" and obj:IsA("Folder") then
             return obj
@@ -61,11 +57,7 @@ local function getCoinParts()
     local coins = {}
     for _, child in ipairs(container:GetChildren()) do
         if child:IsA("BasePart") then
-            -- В MM2 монеты могут называться "Coin", "Snowflake" и т.д.
-            local name = string.lower(child.Name)
-            if name:find("coin") or name:find("snow") or name:find("flake") then
-                table.insert(coins, child)
-            end
+            table.insert(coins, child)
         end
     end
 
@@ -124,7 +116,6 @@ local function updateHighlights()
         end
     end
 
-    -- Удаляем подсветку с собранных/исчезнувших монет
     for coin, hl in pairs(coinHighlights) do
         if not activeSet[coin] or not coin.Parent then
             pcall(function() hl:Destroy() end)
@@ -140,7 +131,6 @@ local function flyToCoin(coin, hrp)
 
     local dist = (hrp.Position - coin.Position).Magnitude
     if dist < 2 then
-        -- Уже рядом — просто касаемся
         pcall(function()
             firetouchinterest(hrp, coin, 0)
             firetouchinterest(hrp, coin, 1)
@@ -187,7 +177,6 @@ local function startLoop()
 
         local hrp = getHRP()
         if not hrp then return end
-
         if flyingToCoin then return end
 
         local coin, dist = getNearestCoin(hrp)
@@ -201,7 +190,6 @@ local API = {}
 
 function API.SetEnabled(value)
     enabled = value == true
-
     if enabled then
         startLoop()
     else
@@ -245,7 +233,6 @@ end
 function API.Cleanup()
     API.SetEnabled(false)
     API.SetHighlightEnabled(false)
-
     if _G.CoinFarmController == API then
         _G.CoinFarmController = nil
     end
@@ -253,4 +240,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm controller loaded (tween fly + highlight).")
+print("CoinFarm controller loaded (new MapID path + tween + highlight).")
