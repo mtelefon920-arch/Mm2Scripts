@@ -1,5 +1,5 @@
 -- Panel.lua
--- Compact ROLE VISION interface + Speed slider (0..100) + Jump slider (0..200)
+-- ROLE VISION interface + Speed slider + Jump slider + Fly checkbox & speed box.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -8,46 +8,45 @@ local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Wait for RoleVision
+-- Wait for controllers
 local controller
 for _ = 1, 100 do
     controller = _G.RoleVision
-    if controller and type(controller.SetEnabled) == "function" then
-        break
-    end
+    if controller and type(controller.SetEnabled) == "function" then break end
     task.wait(0.05)
 end
-
 if not (controller and type(controller.SetEnabled) == "function") then
     warn("Panel.lua: RoleVision.lua was not found.")
 end
 
--- Wait for Speed
 local speedController
 for _ = 1, 100 do
     speedController = _G.SpeedController
-    if speedController and type(speedController.SetSpeed) == "function" then
-        break
-    end
+    if speedController and type(speedController.SetSpeed) == "function" then break end
     task.wait(0.05)
 end
-
 if not (speedController and type(speedController.SetSpeed) == "function") then
     warn("Panel.lua: Speed.lua was not found.")
 end
 
--- Wait for Jump
 local jumpController
 for _ = 1, 100 do
     jumpController = _G.JumpController
-    if jumpController and type(jumpController.SetJump) == "function" then
-        break
-    end
+    if jumpController and type(jumpController.SetJump) == "function" then break end
     task.wait(0.05)
 end
-
 if not (jumpController and type(jumpController.SetJump) == "function") then
     warn("Panel.lua: Jump.lua was not found.")
+end
+
+local flyController
+for _ = 1, 100 do
+    flyController = _G.FlyController
+    if flyController and type(flyController.SetEnabled) == "function" then break end
+    task.wait(0.05)
+end
+if not (flyController and type(flyController.SetEnabled) == "function") then
+    warn("Panel.lua: Fly.lua was not found.")
 end
 
 local oldGui = PlayerGui:FindFirstChild("RoleVisionPanel")
@@ -56,12 +55,15 @@ if oldGui then
 end
 
 local PANEL_WIDTH = 370
-local EXPANDED_HEIGHT = 244
+local EXPANDED_HEIGHT = 304
 local MINIMIZED_HEIGHT = 34
 
 local enabled = controller and controller.GetEnabled() or false
 local speedValue = (speedController and speedController.GetSpeed()) or 16
 local jumpValue = (jumpController and jumpController.GetJump()) or 50
+local flyEnabled = (flyController and flyController.GetEnabled()) or false
+local flySpeedValue = (flyController and flyController.GetSpeed()) or 50
+
 local minimized = false
 local activeSlider = nil -- "speed" | "jump" | nil
 
@@ -210,7 +212,7 @@ separator1.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
 separator1.BorderSizePixel = 0
 separator1.Parent = content
 
--- Row 2: Speed
+-- Row 2: Speed slider
 local speedLabel = Instance.new("TextLabel")
 speedLabel.Position = UDim2.fromOffset(14, 62)
 speedLabel.Size = UDim2.new(1, -130, 0, 24)
@@ -279,7 +281,7 @@ separator2.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
 separator2.BorderSizePixel = 0
 separator2.Parent = content
 
--- Row 3: Jump
+-- Row 3: Jump slider
 local jumpLabel = Instance.new("TextLabel")
 jumpLabel.Position = UDim2.fromOffset(14, 136)
 jumpLabel.Size = UDim2.new(1, -130, 0, 24)
@@ -340,6 +342,85 @@ local jumpKnobCorner = Instance.new("UICorner")
 jumpKnobCorner.CornerRadius = UDim.new(1, 0)
 jumpKnobCorner.Parent = jumpKnob
 
+-- Separator 3
+local separator3 = Instance.new("Frame")
+separator3.Size = UDim2.new(1, -28, 0, 1)
+separator3.Position = UDim2.fromOffset(14, 200)
+separator3.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator3.BorderSizePixel = 0
+separator3.Parent = content
+
+-- Row 4: Fly checkbox + speed box
+local flyCheckbox = Instance.new("TextButton")
+flyCheckbox.Name = "FlyCheckbox"
+flyCheckbox.Size = UDim2.fromOffset(24, 24)
+flyCheckbox.Position = UDim2.fromOffset(14, 212)
+flyCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+flyCheckbox.Text = ""
+flyCheckbox.AutoButtonColor = false
+flyCheckbox.Parent = content
+
+local flyCheckCorner = Instance.new("UICorner")
+flyCheckCorner.CornerRadius = UDim.new(0, 5)
+flyCheckCorner.Parent = flyCheckbox
+
+local flyCheckStroke = Instance.new("UIStroke")
+flyCheckStroke.Color = Color3.fromRGB(80, 80, 95)
+flyCheckStroke.Thickness = 1
+flyCheckStroke.Parent = flyCheckbox
+
+local flyCheckMark = Instance.new("TextLabel")
+flyCheckMark.Size = UDim2.new(1, 0, 1, 0)
+flyCheckMark.BackgroundTransparency = 1
+flyCheckMark.Text = ""
+flyCheckMark.TextColor3 = Color3.new(1, 1, 1)
+flyCheckMark.Font = Enum.Font.GothamBold
+flyCheckMark.TextSize = 16
+flyCheckMark.Parent = flyCheckbox
+
+local flyLabel = Instance.new("TextLabel")
+flyLabel.Position = UDim2.fromOffset(46, 212)
+flyLabel.Size = UDim2.fromOffset(120, 24)
+flyLabel.BackgroundTransparency = 1
+flyLabel.Text = "Полёт"
+flyLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+flyLabel.Font = Enum.Font.GothamBold
+flyLabel.TextSize = 13
+flyLabel.TextXAlignment = Enum.TextXAlignment.Left
+flyLabel.Parent = content
+
+local flySpeedTitle = Instance.new("TextLabel")
+flySpeedTitle.Position = UDim2.new(1, -168, 0, 212)
+flySpeedTitle.Size = UDim2.fromOffset(86, 24)
+flySpeedTitle.BackgroundTransparency = 1
+flySpeedTitle.Text = "Скорость:"
+flySpeedTitle.TextColor3 = Color3.fromRGB(210, 210, 220)
+flySpeedTitle.Font = Enum.Font.Gotham
+flySpeedTitle.TextSize = 12
+flySpeedTitle.TextXAlignment = Enum.TextXAlignment.Right
+flySpeedTitle.Parent = content
+
+local flySpeedBox = Instance.new("TextBox")
+flySpeedBox.Name = "FlySpeedBox"
+flySpeedBox.Size = UDim2.fromOffset(70, 24)
+flySpeedBox.Position = UDim2.new(1, -74, 0, 212)
+flySpeedBox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+flySpeedBox.Text = tostring(flySpeedValue)
+flySpeedBox.TextColor3 = Color3.new(1, 1, 1)
+flySpeedBox.Font = Enum.Font.GothamBold
+flySpeedBox.TextSize = 12
+flySpeedBox.ClearTextOnFocus = false
+flySpeedBox.Parent = content
+
+local flySpeedBoxCorner = Instance.new("UICorner")
+flySpeedBoxCorner.CornerRadius = UDim.new(0, 5)
+flySpeedBoxCorner.Parent = flySpeedBox
+
+local flySpeedBoxStroke = Instance.new("UIStroke")
+flySpeedBoxStroke.Color = Color3.fromRGB(80, 80, 95)
+flySpeedBoxStroke.Thickness = 1
+flySpeedBoxStroke.Parent = flySpeedBox
+
 -- OPEN PANEL button
 local reopen = Instance.new("TextButton")
 reopen.Name = "OpenPanel"
@@ -399,40 +480,60 @@ local function renderJumpSlider(value)
     jumpValueLabel.Text = tostring(value) .. " / 200"
 end
 
+local function renderFlyCheckbox()
+    if flyEnabled then
+        flyCheckbox.BackgroundColor3 = Color3.fromRGB(30, 175, 85)
+        flyCheckMark.Text = "✓"
+    else
+        flyCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+        flyCheckMark.Text = ""
+    end
+end
+
 local function setEnabled(value)
     enabled = value == true
     controller = _G.RoleVision or controller
-
     if controller and type(controller.SetEnabled) == "function" then
         controller.SetEnabled(enabled)
-    else
-        warn("Panel.lua: RoleVision.lua is not running.")
     end
-
     renderToggle()
 end
 
 local function setSpeed(value)
     speedValue = math.clamp(math.floor(value + 0.5), 0, 100)
     renderSpeedSlider(speedValue)
-
     speedController = _G.SpeedController or speedController
     if speedController and type(speedController.SetSpeed) == "function" then
         speedController.SetSpeed(speedValue)
-    else
-        warn("Panel.lua: Speed.lua is not running.")
     end
 end
 
 local function setJump(value)
     jumpValue = math.clamp(math.floor(value + 0.5), 0, 200)
     renderJumpSlider(jumpValue)
-
     jumpController = _G.JumpController or jumpController
     if jumpController and type(jumpController.SetJump) == "function" then
         jumpController.SetJump(jumpValue)
-    else
-        warn("Panel.lua: Jump.lua is not running.")
+    end
+end
+
+local function setFlyEnabled(value)
+    flyEnabled = value == true
+    flyController = _G.FlyController or flyController
+    if flyController and type(flyController.SetEnabled) == "function" then
+        flyController.SetEnabled(flyEnabled)
+    end
+    renderFlyCheckbox()
+end
+
+local function setFlySpeed(value)
+    local num = tonumber(value) or 50
+    flySpeedValue = math.clamp(math.floor(num + 0.5), 1, 500)
+    flySpeedBox.Text = tostring(flySpeedValue)
+
+    flyController = _G.FlyController or flyController
+    if flyController and type(flyController.SetSpeed) == "function" then
+        flyController.SetSpeed(flySpeedValue)
     end
 end
 
@@ -440,13 +541,18 @@ toggle.MouseButton1Click:Connect(function()
     setEnabled(not enabled)
 end)
 
+flyCheckbox.MouseButton1Click:Connect(function()
+    setFlyEnabled(not flyEnabled)
+end)
+
+flySpeedBox.FocusLost:Connect(function()
+    setFlySpeed(flySpeedBox.Text)
+end)
+
 local function updateSliderFromX(track, maxValue, callback, x)
     local trackPos = track.AbsolutePosition.X
     local trackWidth = track.AbsoluteSize.X
-    if trackWidth <= 0 then
-        return
-    end
-
+    if trackWidth <= 0 then return end
     local ratio = math.clamp((x - trackPos) / trackWidth, 0, 1)
     callback(ratio * maxValue)
 end
@@ -502,18 +608,14 @@ UserInputService.InputChanged:Connect(function(input)
         return
     end
 
-    if not dragState then
-        return
-    end
+    if not dragState then return end
 
     local mouseMove = dragState.inputType == Enum.UserInputType.MouseButton1
         and input.UserInputType == Enum.UserInputType.MouseMovement
     local touchMove = dragState.inputType == Enum.UserInputType.Touch
         and input.UserInputType == Enum.UserInputType.Touch
 
-    if not mouseMove and not touchMove then
-        return
-    end
+    if not mouseMove and not touchMove then return end
 
     local delta = input.Position - dragState.startPointer
     if delta.Magnitude > 4 then
@@ -533,18 +635,14 @@ UserInputService.InputEnded:Connect(function(input)
         activeSlider = nil
     end
 
-    if not dragState then
-        return
-    end
+    if not dragState then return end
 
     local mouseEnd = dragState.inputType == Enum.UserInputType.MouseButton1
         and input.UserInputType == Enum.UserInputType.MouseButton1
     local touchEnd = dragState.inputType == Enum.UserInputType.Touch
         and input.UserInputType == Enum.UserInputType.Touch
 
-    if not mouseEnd and not touchEnd then
-        return
-    end
+    if not mouseEnd and not touchEnd then return end
 
     local moved = dragState.moved
     local callback = dragState.clickCallback
@@ -569,7 +667,6 @@ reopen.InputBegan:Connect(function(input)
     beginDrag(reopen, input, openPanel)
 end)
 
--- Minimize / restore
 minimize.MouseButton1Click:Connect(function()
     minimized = not minimized
     content.Visible = not minimized
@@ -577,7 +674,6 @@ minimize.MouseButton1Click:Connect(function()
     minimize.Text = minimized and "+" or "−"
 end)
 
--- Close / reopen
 close.MouseButton1Click:Connect(function()
     reopen.Position = main.Position
     main.Visible = false
@@ -587,4 +683,5 @@ end)
 renderToggle()
 renderSpeedSlider(speedValue)
 renderJumpSlider(jumpValue)
-print("RoleVision panel loaded (speed + jump).")
+renderFlyCheckbox()
+print("RoleVision panel loaded (speed + jump + fly).")
