@@ -12,6 +12,7 @@ local TREE_API = "https://api.github.com/repos/" .. REPO .. "/git/trees/" .. BRA
 local FALLBACK = {
     "Injector/RoleVision.lua",
     "Injector/Speed.lua",
+    "Injector/Jump.lua",
     "Injector/Panel.lua"
 }
 

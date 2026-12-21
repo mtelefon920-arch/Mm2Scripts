@@ -1,5 +1,5 @@
 -- Panel.lua
--- Compact ROLE VISION interface + Speed slider (0..100). Run RoleVision.lua and Speed.lua first.
+-- Compact ROLE VISION interface + Speed slider (0..100) + Jump slider (0..200)
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -8,7 +8,7 @@ local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Wait briefly for RoleVision controller.
+-- Wait for RoleVision
 local controller
 for _ = 1, 100 do
     controller = _G.RoleVision
@@ -19,10 +19,10 @@ for _ = 1, 100 do
 end
 
 if not (controller and type(controller.SetEnabled) == "function") then
-    warn("Panel.lua: RoleVision.lua was not found. Run RoleVision.lua first.")
+    warn("Panel.lua: RoleVision.lua was not found.")
 end
 
--- Wait briefly for Speed controller.
+-- Wait for Speed
 local speedController
 for _ = 1, 100 do
     speedController = _G.SpeedController
@@ -33,7 +33,21 @@ for _ = 1, 100 do
 end
 
 if not (speedController and type(speedController.SetSpeed) == "function") then
-    warn("Panel.lua: Speed.lua was not found. Run Speed.lua first.")
+    warn("Panel.lua: Speed.lua was not found.")
+end
+
+-- Wait for Jump
+local jumpController
+for _ = 1, 100 do
+    jumpController = _G.JumpController
+    if jumpController and type(jumpController.SetJump) == "function" then
+        break
+    end
+    task.wait(0.05)
+end
+
+if not (jumpController and type(jumpController.SetJump) == "function") then
+    warn("Panel.lua: Jump.lua was not found.")
 end
 
 local oldGui = PlayerGui:FindFirstChild("RoleVisionPanel")
@@ -42,13 +56,14 @@ if oldGui then
 end
 
 local PANEL_WIDTH = 370
-local EXPANDED_HEIGHT = 172
+local EXPANDED_HEIGHT = 244
 local MINIMIZED_HEIGHT = 34
 
 local enabled = controller and controller.GetEnabled() or false
 local speedValue = (speedController and speedController.GetSpeed()) or 16
+local jumpValue = (jumpController and jumpController.GetJump()) or 50
 local minimized = false
-local sliderDragging = false
+local activeSlider = nil -- "speed" | "jump" | nil
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoleVisionPanel"
@@ -187,15 +202,15 @@ local knobCorner = Instance.new("UICorner")
 knobCorner.CornerRadius = UDim.new(1, 0)
 knobCorner.Parent = knob
 
--- Separator
-local separator = Instance.new("Frame")
-separator.Size = UDim2.new(1, -28, 0, 1)
-separator.Position = UDim2.fromOffset(14, 52)
-separator.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
-separator.BorderSizePixel = 0
-separator.Parent = content
+-- Separator 1
+local separator1 = Instance.new("Frame")
+separator1.Size = UDim2.new(1, -28, 0, 1)
+separator1.Position = UDim2.fromOffset(14, 52)
+separator1.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator1.BorderSizePixel = 0
+separator1.Parent = content
 
--- Row 2: Speed slider
+-- Row 2: Speed
 local speedLabel = Instance.new("TextLabel")
 speedLabel.Position = UDim2.fromOffset(14, 62)
 speedLabel.Size = UDim2.new(1, -130, 0, 24)
@@ -256,6 +271,75 @@ local sliderKnobCorner = Instance.new("UICorner")
 sliderKnobCorner.CornerRadius = UDim.new(1, 0)
 sliderKnobCorner.Parent = sliderKnob
 
+-- Separator 2
+local separator2 = Instance.new("Frame")
+separator2.Size = UDim2.new(1, -28, 0, 1)
+separator2.Position = UDim2.fromOffset(14, 126)
+separator2.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator2.BorderSizePixel = 0
+separator2.Parent = content
+
+-- Row 3: Jump
+local jumpLabel = Instance.new("TextLabel")
+jumpLabel.Position = UDim2.fromOffset(14, 136)
+jumpLabel.Size = UDim2.new(1, -130, 0, 24)
+jumpLabel.BackgroundTransparency = 1
+jumpLabel.Text = "Сила прыжка"
+jumpLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+jumpLabel.Font = Enum.Font.GothamBold
+jumpLabel.TextSize = 13
+jumpLabel.TextXAlignment = Enum.TextXAlignment.Left
+jumpLabel.Parent = content
+
+local jumpValueLabel = Instance.new("TextLabel")
+jumpValueLabel.Position = UDim2.new(1, -102, 0, 136)
+jumpValueLabel.Size = UDim2.fromOffset(88, 24)
+jumpValueLabel.BackgroundTransparency = 1
+jumpValueLabel.Text = tostring(jumpValue) .. " / 200"
+jumpValueLabel.TextColor3 = Color3.fromRGB(210, 210, 220)
+jumpValueLabel.Font = Enum.Font.GothamBold
+jumpValueLabel.TextSize = 12
+jumpValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+jumpValueLabel.Parent = content
+
+local jumpTrack = Instance.new("TextButton")
+jumpTrack.Name = "JumpTrack"
+jumpTrack.Size = UDim2.new(1, -28, 0, 18)
+jumpTrack.Position = UDim2.fromOffset(14, 170)
+jumpTrack.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+jumpTrack.Text = ""
+jumpTrack.AutoButtonColor = false
+jumpTrack.Parent = content
+
+local jumpTrackCorner = Instance.new("UICorner")
+jumpTrackCorner.CornerRadius = UDim.new(1, 0)
+jumpTrackCorner.Parent = jumpTrack
+
+local jumpFill = Instance.new("Frame")
+jumpFill.Name = "Fill"
+jumpFill.Size = UDim2.new(jumpValue / 200, 0, 1, 0)
+jumpFill.BackgroundColor3 = Color3.fromRGB(60, 140, 255)
+jumpFill.BorderSizePixel = 0
+jumpFill.Parent = jumpTrack
+
+local jumpFillCorner = Instance.new("UICorner")
+jumpFillCorner.CornerRadius = UDim.new(1, 0)
+jumpFillCorner.Parent = jumpFill
+
+local jumpKnob = Instance.new("Frame")
+jumpKnob.Name = "Knob"
+jumpKnob.Size = UDim2.fromOffset(22, 22)
+jumpKnob.AnchorPoint = Vector2.new(0.5, 0.5)
+jumpKnob.Position = UDim2.new(jumpValue / 200, 0, 0.5, 0)
+jumpKnob.BackgroundColor3 = Color3.new(1, 1, 1)
+jumpKnob.BorderSizePixel = 0
+jumpKnob.ZIndex = 3
+jumpKnob.Parent = jumpTrack
+
+local jumpKnobCorner = Instance.new("UICorner")
+jumpKnobCorner.CornerRadius = UDim.new(1, 0)
+jumpKnobCorner.Parent = jumpKnob
+
 -- OPEN PANEL button
 local reopen = Instance.new("TextButton")
 reopen.Name = "OpenPanel"
@@ -301,11 +385,18 @@ local function renderToggle()
     }):Play()
 end
 
-local function renderSlider(value)
+local function renderSpeedSlider(value)
     local ratio = math.clamp(value / 100, 0, 1)
     sliderFill.Size = UDim2.new(ratio, 0, 1, 0)
     sliderKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
     speedValueLabel.Text = tostring(value) .. " / 100"
+end
+
+local function renderJumpSlider(value)
+    local ratio = math.clamp(value / 200, 0, 1)
+    jumpFill.Size = UDim2.new(ratio, 0, 1, 0)
+    jumpKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
+    jumpValueLabel.Text = tostring(value) .. " / 200"
 end
 
 local function setEnabled(value)
@@ -315,7 +406,7 @@ local function setEnabled(value)
     if controller and type(controller.SetEnabled) == "function" then
         controller.SetEnabled(enabled)
     else
-        warn("Panel.lua: RoleVision.lua is not running. Run it first.")
+        warn("Panel.lua: RoleVision.lua is not running.")
     end
 
     renderToggle()
@@ -323,13 +414,25 @@ end
 
 local function setSpeed(value)
     speedValue = math.clamp(math.floor(value + 0.5), 0, 100)
-    renderSlider(speedValue)
+    renderSpeedSlider(speedValue)
 
     speedController = _G.SpeedController or speedController
     if speedController and type(speedController.SetSpeed) == "function" then
         speedController.SetSpeed(speedValue)
     else
-        warn("Panel.lua: Speed.lua is not running. Run it first.")
+        warn("Panel.lua: Speed.lua is not running.")
+    end
+end
+
+local function setJump(value)
+    jumpValue = math.clamp(math.floor(value + 0.5), 0, 200)
+    renderJumpSlider(jumpValue)
+
+    jumpController = _G.JumpController or jumpController
+    if jumpController and type(jumpController.SetJump) == "function" then
+        jumpController.SetJump(jumpValue)
+    else
+        warn("Panel.lua: Jump.lua is not running.")
     end
 end
 
@@ -337,26 +440,34 @@ toggle.MouseButton1Click:Connect(function()
     setEnabled(not enabled)
 end)
 
-local function updateSliderFromX(x)
-    local trackPos = sliderTrack.AbsolutePosition.X
-    local trackWidth = sliderTrack.AbsoluteSize.X
+local function updateSliderFromX(track, maxValue, callback, x)
+    local trackPos = track.AbsolutePosition.X
+    local trackWidth = track.AbsoluteSize.X
     if trackWidth <= 0 then
         return
     end
 
     local ratio = math.clamp((x - trackPos) / trackWidth, 0, 1)
-    setSpeed(ratio * 100)
+    callback(ratio * maxValue)
 end
 
 sliderTrack.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
-        sliderDragging = true
-        updateSliderFromX(input.Position.X)
+        activeSlider = "speed"
+        updateSliderFromX(sliderTrack, 100, setSpeed, input.Position.X)
     end
 end)
 
--- Drag handling for the panel and OPEN button
+jumpTrack.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        activeSlider = "jump"
+        updateSliderFromX(jumpTrack, 200, setJump, input.Position.X)
+    end
+end)
+
+-- Drag handling
 local dragState = nil
 
 local function beginDrag(object, input, clickCallback)
@@ -377,10 +488,16 @@ local function beginDrag(object, input, clickCallback)
 end
 
 UserInputService.InputChanged:Connect(function(input)
-    if sliderDragging then
+    if activeSlider == "speed" then
         if input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch then
-            updateSliderFromX(input.Position.X)
+            updateSliderFromX(sliderTrack, 100, setSpeed, input.Position.X)
+        end
+        return
+    elseif activeSlider == "jump" then
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            updateSliderFromX(jumpTrack, 200, setJump, input.Position.X)
         end
         return
     end
@@ -413,7 +530,7 @@ end)
 UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
-        sliderDragging = false
+        activeSlider = nil
     end
 
     if not dragState then
@@ -468,5 +585,6 @@ close.MouseButton1Click:Connect(function()
 end)
 
 renderToggle()
-renderSlider(speedValue)
-print("RoleVision panel loaded (with speed slider).")
+renderSpeedSlider(speedValue)
+renderJumpSlider(jumpValue)
+print("RoleVision panel loaded (speed + jump).")
