@@ -1,5 +1,5 @@
 -- Injector/CoinFarm.lua
--- Точный поиск Snow Tokens / монет, прямой полёт с динамической сменой цели на ближайшую
+-- Строгий поиск Snow Tokens, прямой полёт с ретаргетом на ближайшую цель, лёгкая подсветка
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -26,10 +26,10 @@ local currentTarget = nil
 local activeTween = nil
 local loopConn = nil
 
-local FLY_SPEED = 65
-local SCAN_INTERVAL = 0.8
-local HIGHLIGHT_INTERVAL = 0.4
-local RETARGET_INTERVAL = 0.06
+local FLY_SPEED = 70
+local SCAN_INTERVAL = 0.7
+local HIGHLIGHT_INTERVAL = 1.0
+local RETARGET_INTERVAL = 0.05
 local TOUCH_DISTANCE = 5
 
 local adornGui = nil
@@ -41,48 +41,44 @@ local function getHRP()
     return char:FindFirstChild("HumanoidRootPart")
 end
 
--- Строгий фильтр: только настоящие токены/монеты, без снеговиков и декора
+-- Строгий фильтр: только настоящие токены/монеты
 local function isTokenPart(part)
     if not part or not part:IsA("BasePart") then return false end
     if part:IsDescendantOf(workspace.Terrain) then return false end
     if LocalPlayer.Character and part:IsDescendantOf(LocalPlayer.Character) then return false end
 
+    -- Отсекаем декор и крупные объекты
     local size = part.Size
     local maxDim = math.max(size.X, size.Y, size.Z)
-    local minDim = math.min(size.X, size.Y, size.Z)
-    if maxDim > 14 or minDim < 0.2 then return false end
+    if maxDim > 10 or maxDim < 0.3 then return false end
 
     local name = string.lower(part.Name)
-    local parentName = part.Parent and string.lower(part.Parent.Name) or ""
-    local grandName = part.Parent and part.Parent.Parent and string.lower(part.Parent.Parent.Name) or ""
-
-    -- Явные названия токенов/монет/снежинок
-    if name:find("token") or name:find("coin") or name:find("flake")
-        or name:find("snowtoken") or name:find("snow_token") then
-        return true
-    end
-
-    -- Если лежит в контейнере коллектаблов
-    local inContainer = parentName:find("coin") or parentName:find("token")
-        or grandName:find("coin") or grandName:find("token")
-        or (parentName:find("collect") and parentName:find("container"))
-    if inContainer then
-        return true
-    end
-
-    -- Отсекаем обычные снежные части карты
-    if name == "snow" or name == "snowpart" or name:find("snowman") or name:find("roof") then
+    if name:find("snowman") or name:find("snowball") or name:find("roof")
+        or name:find("tree") or name:find("gift") or name:find("present")
+        or name:find("ice") or name:find("door") or name:find("knife") or name:find("gun") then
         return false
     end
 
-    -- Мелкая часть с TouchInterest и мешем (часто так устроены токены)
-    if part:FindFirstChild("TouchInterest") and maxDim <= 8 then
-        if name:find("door") or name:find("knife") or name:find("gun") or name:find("hitbox") or name:find("ice") then
-            return false
-        end
-        if part:IsA("MeshPart") or part:FindFirstChildOfClass("SpecialMesh") then
-            return true
-        end
+    -- Основной признак: токены обычно имеют TouchInterest или ProximityPrompt
+    local hasTouch = part:FindFirstChildOfClass("TouchInterest") ~= nil
+    local hasPrompt = part:FindFirstChildOfClass("ProximityPrompt") ~= nil
+    if not hasTouch and not hasPrompt then
+        return false
+    end
+
+    -- Имя должно явно указывать на токен/монету
+    if name:find("token") or name:find("coin") or name:find("flake") then
+        return true
+    end
+
+    -- Если имя "snow", но есть TouchInterest и часть маленькая — это может быть токен
+    if name:find("snow") and hasTouch then
+        return true
+    end
+
+    -- Обобщённые имена (Collect, Loot и т.п.)
+    if name:find("collect") or name:find("loot") then
+        return true
     end
 
     return false
@@ -112,7 +108,7 @@ local function getNearestToken(hrp)
     return nearest, minDist
 end
 
--- Подсветка токенов (BoxHandleAdornment)
+-- Лёгкая подсветка через BoxHandleAdornment
 local function getAdornGui()
     if adornGui and adornGui.Parent then return adornGui end
 
@@ -146,7 +142,7 @@ local function updateHighlights()
 
     local gui = getAdornGui()
     local active = {}
-    local limit = 80
+    local limit = 40
     local count = 0
 
     for _, token in ipairs(cachedTokens) do
@@ -160,9 +156,9 @@ local function updateHighlights()
                 adorn.Adornee = token
                 adorn.AlwaysOnTop = true
                 adorn.ZIndex = 5
-                adorn.Transparency = 0.2
+                adorn.Transparency = 0.25
                 adorn.Color3 = Color3.fromRGB(80, 210, 255)
-                adorn.Size = token.Size + Vector3.new(1.5, 1.5, 1.5)
+                adorn.Size = token.Size + Vector3.new(1, 1, 1)
                 adorn.Parent = gui
                 adornments[token] = adorn
             end
@@ -182,7 +178,7 @@ local function touchToken(token, hrp)
     if not token or not hrp or not token.Parent then return false end
 
     local now = tick()
-    if tokenDebounce[token] and (now - tokenDebounce[token]) < 0.5 then
+    if tokenDebounce[token] and (now - tokenDebounce[token]) < 0.4 then
         return false
     end
     tokenDebounce[token] = now
@@ -192,10 +188,20 @@ local function touchToken(token, hrp)
         firetouchinterest(hrp, token, 1)
     end)
 
+    -- Дополнительно: ClickDetector / ProximityPrompt, если есть
+    local cd = token:FindFirstChildOfClass("ClickDetector")
+    if cd then pcall(function() fireclickdetector(cd) end) end
+
+    local prompt = token:FindFirstChildOfClass("ProximityPrompt")
+    if not prompt and token.Parent then
+        prompt = token.Parent:FindFirstChildOfClass("ProximityPrompt")
+    end
+    if prompt then pcall(function() fireproximityprompt(prompt) end) end
+
     return true
 end
 
--- Полёт напрямую к цели
+-- Прямой полёт с динамической сменой цели
 local function cancelCurrentTween()
     if activeTween then
         pcall(function() activeTween:Cancel() end)
@@ -208,7 +214,7 @@ local function startTweenTo(token, hrp, dist)
     cancelCurrentTween()
     currentTarget = token
 
-    local duration = math.clamp(dist / FLY_SPEED, 0.08, 1.5)
+    local duration = math.clamp(dist / FLY_SPEED, 0.08, 1.2)
     local goal = { CFrame = CFrame.new(token.Position) }
     local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), goal)
 
@@ -233,13 +239,11 @@ local function ensureLoop()
     loopConn = RunService.Heartbeat:Connect(function()
         local now = tick()
 
-        -- Обновляем список токенов
         if now - lastScan >= SCAN_INTERVAL then
             lastScan = now
             scanTokens()
         end
 
-        -- Обновляем подсветку
         if highlightEnabled and (now - lastHighlight >= HIGHLIGHT_INTERVAL) then
             lastHighlight = now
             updateHighlights()
@@ -256,7 +260,6 @@ local function ensureLoop()
             return
         end
 
-        -- Динамический поиск ближайшего токена и переключение цели
         if now - lastRetarget >= RETARGET_INTERVAL then
             lastRetarget = now
 
@@ -270,7 +273,6 @@ local function ensureLoop()
                         cancelCurrentTween()
                     end
                 else
-                    -- Если ближайшая цель изменилась — летим к новой
                     if nearest ~= currentTarget then
                         startTweenTo(nearest, hrp, dist)
                     end
@@ -351,4 +353,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm v3 loaded: strict token filter + direct flight + real-time retarget.")
+print("CoinFarm v4 loaded: strict token filter (TouchInterest/Prompt) + direct flight + light adornment.")
