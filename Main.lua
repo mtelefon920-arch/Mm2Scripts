@@ -8,9 +8,10 @@ local BRANCH = "main"
 local RAW_BASE = "https://raw.githubusercontent.com/" .. REPO .. "/refs/heads/" .. BRANCH .. "/"
 local TREE_API = "https://api.github.com/repos/" .. REPO .. "/git/trees/" .. BRANCH .. "?recursive=1"
 
--- Если GitHub API недоступен (лимит запросов), загрузим хотя бы это:
+-- Запасной список, если GitHub API недоступен
 local FALLBACK = {
     "Injector/RoleVision.lua",
+    "Injector/Speed.lua",
     "Injector/Panel.lua"
 }
 
@@ -34,8 +35,6 @@ local function collectFiles()
                     and item.path:match("%.lua$") then
 
                     local path = item.path
-
-                    -- Не грузим сам Main.lua повторно
                     if string.lower(path) ~= "main.lua" then
                         table.insert(files, path)
                     end
@@ -50,13 +49,25 @@ local function collectFiles()
         end
     end
 
-    -- Сортировка: сначала ядро (RoleVision), потом остальные по алфавиту
+    -- Порядок: RoleVision -> остальные (Speed и т.д.) -> Panel в самом конце
     table.sort(files, function(a, b)
-        local aCore = string.find(string.lower(a), "rolevision", 1, true) ~= nil
-        local bCore = string.find(string.lower(b), "rolevision", 1, true) ~= nil
+        local function priority(path)
+            local lower = string.lower(path)
+            if lower:find("panel", 1, true) then
+                return 3
+            end
+            if lower:find("rolevision", 1, true) then
+                return 1
+            end
+            if lower:find("speed", 1, true) then
+                return 2
+            end
+            return 2
+        end
 
-        if aCore ~= bCore then
-            return aCore
+        local pa, pb = priority(a), priority(b)
+        if pa ~= pb then
+            return pa < pb
         end
         return a < b
     end)
