@@ -1,5 +1,5 @@
 -- Injector/CoinFarm.lua
--- Улучшенный автофарм Snow Tokens: полёт дугой (вверх -> вниз), фиксация цели, надёжная подсветка
+-- Точный поиск Snow Tokens / монет, прямой полёт с динамической сменой цели на ближайшую
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -14,60 +14,73 @@ end
 
 local enabled = false
 local highlightEnabled = false
-local flyingToCoin = false
-local currentTarget = nil
-local loopConnection = nil
-local collectedCount = 0
 
 local cachedTokens = {}
-local lastScanTime = 0
-local lastHighlightTime = 0
+local tokenDebounce = {}
+local lastScan = 0
+local lastHighlight = 0
+local lastRetarget = 0
+local collectedCount = 0
 
-local FLY_SPEED = 35
-local SCAN_INTERVAL = 1.0
-local HIGHLIGHT_INTERVAL = 0.5
-local SEARCH_RADIUS = 1500
-local ARC_HEIGHT = 14 -- на сколько studs подниматься вверх перед полётом
+local currentTarget = nil
+local activeTween = nil
+local loopConn = nil
 
-local adornFolder = nil
-local tokenAdornments = {}
+local FLY_SPEED = 65
+local SCAN_INTERVAL = 0.8
+local HIGHLIGHT_INTERVAL = 0.4
+local RETARGET_INTERVAL = 0.06
+local TOUCH_DISTANCE = 5
+
+local adornGui = nil
+local adornments = {}
 
 local function getHRP()
-    local character = LocalPlayer.Character
-    if not character then return nil end
-    return character:FindFirstChild("HumanoidRootPart")
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    return char:FindFirstChild("HumanoidRootPart")
 end
 
--- =========================================
--- ПОИСК ТОКЕНОВ (С КЭШЕМ, ЧТОБЫ НЕ ЛАГАЛО)
--- =========================================
+-- Строгий фильтр: только настоящие токены/монеты, без снеговиков и декора
+local function isTokenPart(part)
+    if not part or not part:IsA("BasePart") then return false end
+    if part:IsDescendantOf(workspace.Terrain) then return false end
+    if LocalPlayer.Character and part:IsDescendantOf(LocalPlayer.Character) then return false end
 
-local function isTokenPart(obj)
-    if not obj:IsA("BasePart") then return false end
-    if obj:IsDescendantOf(workspace.Terrain) then return false end
+    local size = part.Size
+    local maxDim = math.max(size.X, size.Y, size.Z)
+    local minDim = math.min(size.X, size.Y, size.Z)
+    if maxDim > 14 or minDim < 0.2 then return false end
 
-    -- Игнорируем части персонажа
-    if LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character) then
-        return false
-    end
+    local name = string.lower(part.Name)
+    local parentName = part.Parent and string.lower(part.Parent.Name) or ""
+    local grandName = part.Parent and part.Parent.Parent and string.lower(part.Parent.Parent.Name) or ""
 
-    -- Слишком большие части — это точно геометрия/деревья
-    if obj.Size.Magnitude > 25 then return false end
-
-    local name = string.lower(obj.Name)
-    local parentName = obj.Parent and string.lower(obj.Parent.Name) or ""
-
-    -- Точные совпадения для токенов/монет
-    if name:find("token") or name:find("flake") or name:find("coin") then
+    -- Явные названия токенов/монет/снежинок
+    if name:find("token") or name:find("coin") or name:find("flake")
+        or name:find("snowtoken") or name:find("snow_token") then
         return true
     end
 
-    -- "snow" берём только если это небольшая деталь или лежит в папке коллектаблов
-    if name:find("snow") then
-        if parentName:find("coin") or parentName:find("token") or parentName:find("collect") then
-            return true
+    -- Если лежит в контейнере коллектаблов
+    local inContainer = parentName:find("coin") or parentName:find("token")
+        or grandName:find("coin") or grandName:find("token")
+        or (parentName:find("collect") and parentName:find("container"))
+    if inContainer then
+        return true
+    end
+
+    -- Отсекаем обычные снежные части карты
+    if name == "snow" or name == "snowpart" or name:find("snowman") or name:find("roof") then
+        return false
+    end
+
+    -- Мелкая часть с TouchInterest и мешем (часто так устроены токены)
+    if part:FindFirstChild("TouchInterest") and maxDim <= 8 then
+        if name:find("door") or name:find("knife") or name:find("gun") or name:find("hitbox") or name:find("ice") then
+            return false
         end
-        if obj.Size.Magnitude <= 8 then
+        if part:IsA("MeshPart") or part:FindFirstChildOfClass("SpecialMesh") then
             return true
         end
     end
@@ -75,7 +88,7 @@ local function isTokenPart(obj)
     return false
 end
 
-local function refreshTokenCache()
+local function scanTokens()
     local list = {}
     for _, obj in ipairs(workspace:GetDescendants()) do
         if isTokenPart(obj) then
@@ -85,39 +98,23 @@ local function refreshTokenCache()
     cachedTokens = list
 end
 
-local function getValidTokens()
-    local valid = {}
-    for _, part in ipairs(cachedTokens) do
-        if part and part.Parent then
-            table.insert(valid, part)
-        end
-    end
-    return valid
-end
-
 local function getNearestToken(hrp)
-    local tokens = getValidTokens()
-    local nearest, minDist = nil, SEARCH_RADIUS
-
-    for _, token in ipairs(tokens) do
-        local dist = (hrp.Position - token.Position).Magnitude
-        if dist < minDist then
-            minDist = dist
-            nearest = token
+    local nearest, minDist = nil, math.huge
+    for _, token in ipairs(cachedTokens) do
+        if token and token.Parent then
+            local dist = (hrp.Position - token.Position).Magnitude
+            if dist < minDist then
+                minDist = dist
+                nearest = token
+            end
         end
     end
-
     return nearest, minDist
 end
 
--- =========================================
--- ПОДСВЕТКА (BoxHandleAdornment — без лимита 31)
--- =========================================
-
-local function getAdornFolder()
-    if adornFolder and adornFolder.Parent then
-        return adornFolder
-    end
+-- Подсветка токенов (BoxHandleAdornment)
+local function getAdornGui()
+    if adornGui and adornGui.Parent then return adornGui end
 
     local old = PlayerGui:FindFirstChild("TokenHighlightGui")
     if old then old:Destroy() end
@@ -128,219 +125,180 @@ local function getAdornFolder()
     gui.IgnoreGuiInset = true
     gui.Parent = PlayerGui
 
-    adornFolder = gui
+    adornGui = gui
     return gui
 end
 
-local function clearHighlights()
-    for token, adorn in pairs(tokenAdornments) do
+local function clearAdornments()
+    for token, adorn in pairs(adornments) do
         if adorn then
             pcall(function() adorn:Destroy() end)
         end
     end
-    table.clear(tokenAdornments)
+    table.clear(adornments)
 end
 
 local function updateHighlights()
     if not highlightEnabled then
-        clearHighlights()
+        clearAdornments()
         return
     end
 
-    local gui = getAdornFolder()
-    local tokens = getValidTokens()
-
-    -- Ограничиваем количество подсвечиваемых токенов, чтобы не просаживать FPS
-    local maxCount = 50
-    local activeSet = {}
-
+    local gui = getAdornGui()
+    local active = {}
+    local limit = 80
     local count = 0
-    for _, token in ipairs(tokens) do
-        if count >= maxCount then break end
-        count += 1
-        activeSet[token] = true
 
-        if not tokenAdornments[token] then
-            local adorn = Instance.new("BoxHandleAdornment")
-            adorn.Name = "TokenAdornment"
-            adorn.Adornee = token
-            adorn.AlwaysOnTop = true
-            adorn.ZIndex = 5
-            adorn.Transparency = 0.25
-            adorn.Color3 = Color3.fromRGB(80, 210, 255)
-            adorn.Size = token.Size + Vector3.new(1, 1, 1)
-            adorn.Parent = gui
-            tokenAdornments[token] = adorn
+    for _, token in ipairs(cachedTokens) do
+        if token and token.Parent and count < limit then
+            count += 1
+            active[token] = true
+
+            if not adornments[token] then
+                local adorn = Instance.new("BoxHandleAdornment")
+                adorn.Name = "TokenBox"
+                adorn.Adornee = token
+                adorn.AlwaysOnTop = true
+                adorn.ZIndex = 5
+                adorn.Transparency = 0.2
+                adorn.Color3 = Color3.fromRGB(80, 210, 255)
+                adorn.Size = token.Size + Vector3.new(1.5, 1.5, 1.5)
+                adorn.Parent = gui
+                adornments[token] = adorn
+            end
         end
     end
 
-    for token, adorn in pairs(tokenAdornments) do
-        if not activeSet[token] or not token.Parent then
+    for token, adorn in pairs(adornments) do
+        if not active[token] or not token.Parent then
             pcall(function() adorn:Destroy() end)
-            tokenAdornments[token] = nil
+            adornments[token] = nil
         end
     end
 end
 
--- =========================================
--- ПОЛЁТ ДУГОЙ: ВВЕРХ -> ПО ГОРИЗОНТАЛИ -> ВНИЗ
--- =========================================
-
+-- Сбор токена
 local function touchToken(token, hrp)
-    if not token or not hrp or not token.Parent then return end
+    if not token or not hrp or not token.Parent then return false end
+
+    local now = tick()
+    if tokenDebounce[token] and (now - tokenDebounce[token]) < 0.5 then
+        return false
+    end
+    tokenDebounce[token] = now
+
     pcall(function()
         firetouchinterest(hrp, token, 0)
         firetouchinterest(hrp, token, 1)
     end)
-end
 
-local function tweenPartTo(part, targetPos, duration)
-    local info = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    local goal = { CFrame = CFrame.new(targetPos) }
-    local tween = TweenService:Create(part, info, goal)
-
-    local done = false
-    local completedConn
-    completedConn = tween.Completed:Connect(function()
-        done = true
-    end)
-
-    tween:Play()
-
-    -- Ждём завершения или отмены
-    while not done do
-        if not enabled or not part or not part.Parent then
-            tween:Cancel()
-            if completedConn then completedConn:Disconnect() end
-            return false
-        end
-        task.wait(0.03)
-    end
-
-    if completedConn then completedConn:Disconnect() end
     return true
 end
 
-local function flyToToken(token)
-    if flyingToCoin or not token or not token.Parent then return end
-
-    local hrp = getHRP()
-    if not hrp then return end
-
-    flyingToCoin = true
-    currentTarget = token
-
-    -- Если включён Fly, временно ставим на паузу, чтобы не конфликтовал
-    local flyCtrl = _G.FlyController
-    local flyWasEnabled = flyCtrl and type(flyCtrl.GetEnabled) == "function" and flyCtrl.GetEnabled()
-    if flyWasEnabled and type(flyCtrl.SetEnabled) == "function" then
-        flyCtrl.SetEnabled(false)
+-- Полёт напрямую к цели
+local function cancelCurrentTween()
+    if activeTween then
+        pcall(function() activeTween:Cancel() end)
+        activeTween = nil
     end
-
-    local wasAnchored = hrp.Anchored
-    hrp.Anchored = true
-
-    local startPos = hrp.Position
-    local targetPos = token.Position
-
-    -- 1. Подъём вверх над препятствиями
-    local safeY = math.max(startPos.Y, targetPos.Y) + ARC_HEIGHT
-    local upPos = Vector3.new(startPos.X, safeY, startPos.Z)
-
-    local distUp = (upPos - startPos).Magnitude
-    local ok = tweenPartTo(hrp, upPos, math.clamp(distUp / FLY_SPEED, 0.08, 0.8))
-
-    -- 2. Полёт по горизонтали над целью
-    if ok and token.Parent then
-        local overPos = Vector3.new(targetPos.X, safeY, targetPos.Z)
-        local distOver = (overPos - upPos).Magnitude
-        ok = tweenPartTo(hrp, overPos, math.clamp(distOver / FLY_SPEED, 0.08, 1.5))
-    else
-        ok = false
-    end
-
-    -- 3. Спуск вниз к токену
-    if ok and token.Parent then
-        local downPos = targetPos + Vector3.new(0, 2.5, 0)
-        local distDown = (downPos - hrp.Position).Magnitude
-        tweenPartTo(hrp, downPos, math.clamp(distDown / FLY_SPEED, 0.08, 0.8))
-    end
-
-    -- Сбор
-    if token and token.Parent and enabled then
-        touchToken(token, hrp)
-        collectedCount += 1
-    end
-
-    -- Возвращаем физику
-    if hrp and hrp.Parent then
-        hrp.Anchored = wasAnchored
-    end
-
-    if flyWasEnabled and flyCtrl and type(flyCtrl.SetEnabled) == "function" then
-        flyCtrl.SetEnabled(true)
-    end
-
-    flyingToCoin = false
     currentTarget = nil
 end
 
--- =========================================
--- ОСНОВНОЙ ЦИКЛ
--- =========================================
+local function startTweenTo(token, hrp, dist)
+    cancelCurrentTween()
+    currentTarget = token
+
+    local duration = math.clamp(dist / FLY_SPEED, 0.08, 1.5)
+    local goal = { CFrame = CFrame.new(token.Position) }
+    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), goal)
+
+    activeTween = tween
+    tween:Play()
+
+    tween.Completed:Connect(function(state)
+        if activeTween == tween then
+            activeTween = nil
+        end
+        if state == Enum.PlaybackState.Completed and token and token.Parent then
+            if touchToken(token, hrp) then
+                collectedCount += 1
+            end
+        end
+    end)
+end
 
 local function ensureLoop()
-    if (enabled or highlightEnabled) and not loopConnection then
-        loopConnection = RunService.Heartbeat:Connect(function()
-            local now = tick()
+    if loopConn then return end
 
-            -- Обновление списка токенов раз в секунду
-            if now - lastScanTime >= SCAN_INTERVAL then
-                lastScanTime = now
-                refreshTokenCache()
-            end
+    loopConn = RunService.Heartbeat:Connect(function()
+        local now = tick()
 
-            -- Обновление подсветки
-            if highlightEnabled and (now - lastHighlightTime >= HIGHLIGHT_INTERVAL) then
-                lastHighlightTime = now
-                updateHighlights()
-            end
+        -- Обновляем список токенов
+        if now - lastScan >= SCAN_INTERVAL then
+            lastScan = now
+            scanTokens()
+        end
 
-            -- Автофарм
-            if enabled and not flyingToCoin then
-                local hrp = getHRP()
-                if hrp then
-                    local nearest = getNearestToken(hrp)
-                    if nearest then
-                        task.spawn(function()
-                            flyToToken(nearest)
-                        end)
+        -- Обновляем подсветку
+        if highlightEnabled and (now - lastHighlight >= HIGHLIGHT_INTERVAL) then
+            lastHighlight = now
+            updateHighlights()
+        end
+
+        if not enabled then
+            cancelCurrentTween()
+            return
+        end
+
+        local hrp = getHRP()
+        if not hrp then
+            cancelCurrentTween()
+            return
+        end
+
+        -- Динамический поиск ближайшего токена и переключение цели
+        if now - lastRetarget >= RETARGET_INTERVAL then
+            lastRetarget = now
+
+            local nearest, dist = getNearestToken(hrp)
+            if nearest then
+                if dist <= TOUCH_DISTANCE then
+                    if touchToken(nearest, hrp) then
+                        collectedCount += 1
+                    end
+                    if currentTarget == nearest then
+                        cancelCurrentTween()
+                    end
+                else
+                    -- Если ближайшая цель изменилась — летим к новой
+                    if nearest ~= currentTarget then
+                        startTweenTo(nearest, hrp, dist)
                     end
                 end
+            else
+                cancelCurrentTween()
             end
-        end)
-    end
+        end
+    end)
 end
 
 local function stopLoopIfIdle()
-    if not enabled and not highlightEnabled and loopConnection then
-        loopConnection:Disconnect()
-        loopConnection = nil
+    if not enabled and not highlightEnabled and loopConn then
+        loopConn:Disconnect()
+        loopConn = nil
+        cancelCurrentTween()
     end
 end
-
--- =========================================
--- API
--- =========================================
 
 local API = {}
 
 function API.SetEnabled(value)
     enabled = value == true
     if enabled then
-        refreshTokenCache()
+        scanTokens()
         ensureLoop()
     else
+        cancelCurrentTween()
         stopLoopIfIdle()
     end
 end
@@ -352,11 +310,11 @@ end
 function API.SetHighlightEnabled(value)
     highlightEnabled = value == true
     if highlightEnabled then
-        refreshTokenCache()
+        scanTokens()
         updateHighlights()
         ensureLoop()
     else
-        clearHighlights()
+        clearAdornments()
         stopLoopIfIdle()
     end
 end
@@ -376,14 +334,15 @@ end
 function API.Cleanup()
     enabled = false
     highlightEnabled = false
-    if loopConnection then
-        loopConnection:Disconnect()
-        loopConnection = nil
+    cancelCurrentTween()
+    clearAdornments()
+    if loopConn then
+        loopConn:Disconnect()
+        loopConn = nil
     end
-    clearHighlights()
-    if adornFolder then
-        pcall(function() adornFolder:Destroy() end)
-        adornFolder = nil
+    if adornGui then
+        pcall(function() adornGui:Destroy() end)
+        adornGui = nil
     end
     if _G.CoinFarmController == API then
         _G.CoinFarmController = nil
@@ -392,4 +351,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm v2 loaded (arc flight: up -> over -> down + reliable adornment highlight).")
+print("CoinFarm v3 loaded: strict token filter + direct flight + real-time retarget.")
