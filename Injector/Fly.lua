@@ -1,5 +1,5 @@
 -- Injector/Fly.lua
--- Плавный полёт (WASD + Space/E вверх, LeftControl/Q вниз).
+-- Плавный полёт на BodyVelocity + BodyGyro с интерполяцией скорости.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -13,12 +13,13 @@ end
 
 local flyEnabled = false
 local flySpeed = 50
-local currentVelocity = Vector3.zero
+local currentVel = Vector3.zero
+local bodyVelocity, bodyGyro
 local connections = {}
 local renderConnection = nil
 
--- Чем больше число, тем быстрее разгон/торможение. 8..12 — плавно и отзывчиво.
-local SMOOTHNESS = 10
+-- Чем выше easing, тем быстрее разгон/торможение. 6–10 — плавно и отзывчиво.
+local EASING = 8
 
 local function getCharacterParts()
     local character = LocalPlayer.Character
@@ -33,11 +34,20 @@ local function stopFlyPhysics()
         renderConnection:Disconnect()
         renderConnection = nil
     end
-    currentVelocity = Vector3.zero
+    if bodyVelocity then
+        bodyVelocity:Destroy()
+        bodyVelocity = nil
+    end
+    if bodyGyro then
+        bodyGyro:Destroy()
+        bodyGyro = nil
+    end
+    currentVel = Vector3.zero
 
     local hrp, humanoid = getCharacterParts()
     if humanoid then
         humanoid.PlatformStand = false
+        humanoid.AutoRotate = true
     end
 end
 
@@ -70,16 +80,26 @@ local function getMoveDirection()
 end
 
 local function startFlyPhysics()
-    if renderConnection then
-        renderConnection:Disconnect()
-        renderConnection = nil
-    end
+    stopFlyPhysics()
 
     local hrp, humanoid = getCharacterParts()
-    if humanoid then
-        humanoid.PlatformStand = true
+    if not hrp or not humanoid then
+        return
     end
-    currentVelocity = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
+
+    humanoid.PlatformStand = true
+    humanoid.AutoRotate = false
+
+    bodyVelocity = Instance.new("BodyVelocity")
+    bodyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bodyVelocity.Velocity = Vector3.zero
+    bodyVelocity.Parent = hrp
+
+    bodyGyro = Instance.new("BodyGyro")
+    bodyGyro.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+    bodyGyro.P = 9e4
+    bodyGyro.CFrame = workspace.CurrentCamera.CFrame
+    bodyGyro.Parent = hrp
 
     renderConnection = RunService.RenderStepped:Connect(function(dt)
         if not flyEnabled then
@@ -91,8 +111,9 @@ local function startFlyPhysics()
             return
         end
 
-        if not hum.PlatformStand then
-            hum.PlatformStand = true
+        local camera = workspace.CurrentCamera
+        if not camera then
+            return
         end
 
         local direction = getMoveDirection()
@@ -103,10 +124,15 @@ local function startFlyPhysics()
         end
 
         -- Плавная интерполяция, не зависящая от FPS
-        local alpha = 1 - math.exp(-SMOOTHNESS * math.clamp(dt, 0.001, 0.1))
-        currentVelocity = currentVelocity:Lerp(targetVelocity, alpha)
+        currentVel = currentVel:Lerp(targetVelocity, math.clamp(EASING * dt, 0, 1))
+        bodyVelocity.Velocity = currentVel
 
-        root.AssemblyLinearVelocity = currentVelocity
+        -- Поворачиваем персонажа в сторону движения или камеры
+        local lookDir = currentVel.Magnitude > 0
+            and currentVel.Unit
+            or camera.CFrame.LookVector
+
+        bodyGyro.CFrame = CFrame.new(root.Position, root.Position + lookDir)
     end)
 end
 
@@ -168,4 +194,4 @@ local charConn = LocalPlayer.CharacterAdded:Connect(function()
 end)
 table.insert(connections, charConn)
 
-print("Smooth fly controller loaded (speed 1..500).")
+print("Smooth fly controller loaded (BodyVelocity + Lerp).")
