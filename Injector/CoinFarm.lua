@@ -1,6 +1,6 @@
 -- Injector/CoinFarm.lua
--- Точный автофарм Snow Tokens (ServerCoinPart / CoinVisual)
--- Фикс: забываем монету сразу после касания + авто-ресет каждые 50 монет
+-- Автофарм Snow Tokens (ServerCoinPart / CoinVisual)
+-- Скорость полёта 20 studs/sec, ресет каждые 50 монет, авто-продолжение после респавна
 
 local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
@@ -17,7 +17,7 @@ local enabled = false
 local highlightEnabled = false
 
 local coins = {}
-local ignoredCoins = {}
+local ignoredCoins = {}     -- [part] = tick() временно игнорируем после касания
 local coinDebounce = {}
 local lastHighlight = 0
 local lastRetarget = 0
@@ -33,11 +33,13 @@ local addedConn = nil
 local removedConn = nil
 local charConn = nil
 
-local FLY_SPEED = 22
+local FLY_SPEED = 20          -- studs/sec
 local HIGHLIGHT_INTERVAL = 0.5
 local RETARGET_INTERVAL = 0.05
-local TOUCH_DISTANCE = 5
-local RESET_AFTER = 50 -- сколько монет собирать до ресета
+local TOUCH_DISTANCE = 4
+local RESET_AFTER = 50
+local IGNORE_TIME = 1.5       -- сколько секунд не замечать собранную монету
+local MAX_DISTANCE = 300      -- не лететь к монете дальше этого расстояния
 
 local adornGui = nil
 local adornments = {}
@@ -54,10 +56,30 @@ local function getHumanoid()
     return char:FindFirstChildOfClass("Humanoid")
 end
 
+local function isInLobby()
+    local hrp = getHRP()
+    if not hrp then return true end
+    local lobby = workspace:FindFirstChild("Lobby")
+    if lobby and hrp:IsDescendantOf(lobby) then
+        return true
+    end
+    return false
+end
+
+local function isIgnored(part)
+    local t = ignoredCoins[part]
+    if not t then return false end
+    if tick() - t >= IGNORE_TIME then
+        ignoredCoins[part] = nil
+        return false
+    end
+    return true
+end
+
 local function refreshCoins()
     local list = {}
     for _, part in ipairs(CollectionService:GetTagged("ServerCoinPart")) do
-        if part and part:IsA("BasePart") and part.Parent and not ignoredCoins[part] then
+        if part and part:IsA("BasePart") and part.Parent and not isIgnored(part) then
             table.insert(list, part)
         end
     end
@@ -80,9 +102,9 @@ end
 local function getNearestCoin(hrp)
     local nearest, minDist = nil, math.huge
     for _, coin in ipairs(coins) do
-        if coin and coin.Parent and not ignoredCoins[coin] then
+        if coin and coin.Parent and not isIgnored(coin) then
             local visual = getVisual(coin)
-            if visual and not ignoredCoins[visual] then
+            if visual and not isIgnored(visual) then
                 local dist = (hrp.Position - coin.Position).Magnitude
                 if dist < minDist then
                     minDist = dist
@@ -90,6 +112,9 @@ local function getNearestCoin(hrp)
                 end
             end
         end
+    end
+    if minDist > MAX_DISTANCE then
+        return nil, math.huge
     end
     return nearest, minDist
 end
@@ -130,9 +155,9 @@ local function updateHighlights()
     local active = {}
 
     for _, coin in ipairs(coins) do
-        if coin and coin.Parent and not ignoredCoins[coin] then
+        if coin and coin.Parent and not isIgnored(coin) then
             local visual = getVisual(coin)
-            if visual and visual.Parent and not ignoredCoins[visual] then
+            if visual and visual.Parent and not isIgnored(visual) then
                 active[visual] = true
                 if not adornments[visual] then
                     local adorn = Instance.new("BoxHandleAdornment")
@@ -175,6 +200,13 @@ local function stopFlight()
     end
 end
 
+local function clearCombatMemory()
+    table.clear(ignoredCoins)
+    table.clear(coinDebounce)
+    currentTarget = nil
+    refreshCoins()
+end
+
 local function doReset()
     if resetting then return end
     resetting = true
@@ -191,12 +223,20 @@ local function doReset()
         elseif char then
             pcall(function() char:BreakJoints() end)
         end
+
+        -- Страховка: если респавн не произошёл, снимаем блокировку через 3 сек
+        task.wait(3)
+        if resetting then
+            resetting = false
+            clearCombatMemory()
+            if enabled then ensureLoop() end
+        end
     end)
 end
 
 local function touchCoin(coin, hrp)
     if not coin or not hrp or not coin.Parent then return false end
-    if ignoredCoins[coin] then return false end
+    if isIgnored(coin) then return false end
 
     local now = tick()
     if coinDebounce[coin] and (now - coinDebounce[coin]) < 0.4 then
@@ -206,9 +246,9 @@ local function touchCoin(coin, hrp)
 
     local visual = getVisual(coin)
 
-    -- Помечаем монету как собранную СРАЗУ, чтобы не гнаться за анимацией
-    ignoredCoins[coin] = true
-    if visual then ignoredCoins[visual] = true end
+    -- Помечаем как собранную СРАЗУ, чтобы не лететь за анимацией
+    ignoredCoins[coin] = now
+    if visual then ignoredCoins[visual] = now end
 
     pcall(function()
         firetouchinterest(hrp, coin, 0)
@@ -219,7 +259,6 @@ local function touchCoin(coin, hrp)
         end
     end)
 
-    -- Убираем подсветку с собранной монеты
     if visual and adornments[visual] then
         pcall(function() adornments[visual]:Destroy() end)
         adornments[visual] = nil
@@ -228,7 +267,6 @@ local function touchCoin(coin, hrp)
     collectedCount += 1
     stopFlight()
 
-    -- Ресет после 50 монет
     if collectedCount >= RESET_AFTER then
         doReset()
     end
@@ -237,21 +275,32 @@ local function touchCoin(coin, hrp)
 end
 
 local function startFlightLoop()
-    if renderConn then return end
+    if renderConn and renderConn.Connected then return end
 
     renderConn = RunService.RenderStepped:Connect(function(dt)
         if resetting then return end
 
-        if not enabled or not currentTarget or not currentTarget.Parent or ignoredCoins[currentTarget] then
+        if not enabled or not currentTarget or not currentTarget.Parent or isIgnored(currentTarget) then
             if flying then stopFlight() end
             return
         end
 
         local hrp = getHRP()
-        if not hrp then stopFlight() return end
+        if not hrp then
+            stopFlight()
+            return
+        end
+        if isInLobby() then
+            stopFlight()
+            return
+        end
 
         local hum = getHumanoid()
         local visual = getVisual(currentTarget)
+        if not visual or not visual.Parent then
+            stopFlight()
+            return
+        end
 
         if not flying then
             flying = true
@@ -260,63 +309,70 @@ local function startFlightLoop()
             if hum then hum.PlatformStand = true end
         end
 
-        local targetPos = (visual and visual.Parent and not ignoredCoins[visual]) and visual.Position or currentTarget.Position
-        local dist = (hrp.Position - targetPos).Magnitude
+        local targetPos = visual.Position + Vector3.new(0, 1.5, 0)
+        local diff = targetPos - hrp.Position
+        local dist = diff.Magnitude
 
         if dist <= TOUCH_DISTANCE then
             touchCoin(currentTarget, hrp)
             return
         end
 
-        local goalCF = CFrame.new(targetPos + Vector3.new(0, 1.5, 0))
-        local alpha = 1 - math.exp(-FLY_SPEED * math.clamp(dt, 0.001, 0.1))
-        hrp.CFrame = hrp.CFrame:Lerp(goalCF, alpha)
+        -- Плавное движение ровно со скоростью FLY_SPEED studs/sec
+        local step = math.min(dist, FLY_SPEED * dt)
+        local newPos = hrp.Position + diff.Unit * step
+        hrp.CFrame = CFrame.new(newPos, newPos + hrp.CFrame.LookVector)
     end)
 end
 
 local function ensureLoop()
-    if loopConn then return end
+    if not (loopConn and loopConn.Connected) then
+        loopConn = RunService.Heartbeat:Connect(function()
+            if resetting then return end
+            local now = tick()
 
-    loopConn = RunService.Heartbeat:Connect(function()
-        if resetting then return end
-        local now = tick()
+            if highlightEnabled and (now - lastHighlight >= HIGHLIGHT_INTERVAL) then
+                lastHighlight = now
+                updateHighlights()
+            end
 
-        if highlightEnabled and (now - lastHighlight >= HIGHLIGHT_INTERVAL) then
-            lastHighlight = now
-            updateHighlights()
-        end
+            if not enabled then
+                if flying then stopFlight() end
+                return
+            end
 
-        if not enabled then
-            if flying then stopFlight() end
-            return
-        end
+            if isInLobby() then
+                if flying then stopFlight() end
+                return
+            end
 
-        local hrp = getHRP()
-        if not hrp then
-            if flying then stopFlight() end
-            return
-        end
+            local hrp = getHRP()
+            if not hrp then
+                if flying then stopFlight() end
+                return
+            end
 
-        if now - lastRetarget >= RETARGET_INTERVAL then
-            lastRetarget = now
+            if now - lastRetarget >= RETARGET_INTERVAL then
+                lastRetarget = now
 
-            local nearest, dist = getNearestCoin(hrp)
-            if nearest then
-                if dist <= TOUCH_DISTANCE then
-                    touchCoin(nearest, hrp)
-                else
-                    if nearest ~= currentTarget then
-                        currentTarget = nearest
-                        if not flying then
-                            startFlightLoop()
+                local nearest, dist = getNearestCoin(hrp)
+                if nearest then
+                    if dist <= TOUCH_DISTANCE then
+                        touchCoin(nearest, hrp)
+                    else
+                        if nearest ~= currentTarget then
+                            currentTarget = nearest
+                            if not flying then
+                                startFlightLoop()
+                            end
                         end
                     end
+                else
+                    if flying then stopFlight() end
                 end
-            else
-                if flying then stopFlight() end
             end
-        end
-    end)
+        end)
+    end
 
     startFlightLoop()
 end
@@ -324,8 +380,10 @@ end
 local function stopLoopIfIdle()
     if not enabled and not highlightEnabled then
         if flying then stopFlight() end
-        if loopConn then loopConn:Disconnect() loopConn = nil end
-        if renderConn then renderConn:Disconnect() renderConn = nil end
+        if loopConn and loopConn.Connected then loopConn:Disconnect() end
+        loopConn = nil
+        if renderConn and renderConn.Connected then renderConn:Disconnect() end
+        renderConn = nil
     end
 end
 
@@ -338,15 +396,13 @@ removedConn = CollectionService:GetInstanceRemovedSignal("ServerCoinPart"):Conne
     refreshCoins()
 end)
 
--- После респавна: снимаем resetting, чистим игнор и продолжаем
+-- После респавна: сбрасываем память и продолжаем
 charConn = LocalPlayer.CharacterAdded:Connect(function()
     stopFlight()
     task.defer(function()
-        task.wait(0.25)
-        table.clear(ignoredCoins)
-        table.clear(coinDebounce)
+        task.wait(0.2)
         resetting = false
-        refreshCoins()
+        clearCombatMemory()
         if enabled then
             ensureLoop()
         end
@@ -391,8 +447,7 @@ function API.GetCollected() return collectedCount end
 
 function API.ResetCounter()
     collectedCount = 0
-    table.clear(ignoredCoins)
-    refreshCoins()
+    clearCombatMemory()
 end
 
 function API.Cleanup()
@@ -401,8 +456,10 @@ function API.Cleanup()
     resetting = false
     stopFlight()
     clearAdornments()
-    if loopConn then loopConn:Disconnect() loopConn = nil end
-    if renderConn then renderConn:Disconnect() renderConn = nil end
+    if loopConn and loopConn.Connected then loopConn:Disconnect() end
+    loopConn = nil
+    if renderConn and renderConn.Connected then renderConn:Disconnect() end
+    renderConn = nil
     if addedConn then addedConn:Disconnect() addedConn = nil end
     if removedConn then removedConn:Disconnect() removedConn = nil end
     if charConn then charConn:Disconnect() charConn = nil end
@@ -412,4 +469,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm v8 loaded: immediate ignore on touch + reset every 50 coins.")
+print("CoinFarm v9 loaded: 20 studs/sec, reset every 50 coins, auto-continue after respawn.")
