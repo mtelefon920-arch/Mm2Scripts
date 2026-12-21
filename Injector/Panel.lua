@@ -1,5 +1,5 @@
 -- Panel.lua
--- ROLE VISION interface + Speed + Jump + Fly + Noclip
+-- ROLE VISION interface + Speed + Jump + Fly + Noclip + CoinFarm
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -26,6 +26,7 @@ local speedController = waitController("SpeedController", "SetSpeed")
 local jumpController = waitController("JumpController", "SetJump")
 local flyController = waitController("FlyController", "SetEnabled")
 local noclipController = waitController("NoclipController", "SetEnabled")
+local coinFarmController = waitController("CoinFarmController", "SetEnabled")
 
 local oldGui = PlayerGui:FindFirstChild("RoleVisionPanel")
 if oldGui then
@@ -33,7 +34,7 @@ if oldGui then
 end
 
 local PANEL_WIDTH = 370
-local EXPANDED_HEIGHT = 326
+local EXPANDED_HEIGHT = 386
 local MINIMIZED_HEIGHT = 34
 
 local enabled = controller and controller.GetEnabled() or false
@@ -42,6 +43,7 @@ local jumpValue = (jumpController and jumpController.GetJump()) or 50
 local flyEnabled = (flyController and flyController.GetEnabled()) or false
 local flySpeedValue = (flyController and flyController.GetSpeed()) or 50
 local noclipEnabled = (noclipController and noclipController.GetEnabled()) or false
+local coinFarmEnabled = (coinFarmController and coinFarmController.GetEnabled()) or false
 
 local minimized = false
 local activeSlider = nil
@@ -447,6 +449,53 @@ noclipLabel.TextSize = 13
 noclipLabel.TextXAlignment = Enum.TextXAlignment.Left
 noclipLabel.Parent = content
 
+-- Separator 5
+local separator5 = Instance.new("Frame")
+separator5.Size = UDim2.new(1, -28, 0, 1)
+separator5.Position = UDim2.fromOffset(14, 296)
+separator5.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator5.BorderSizePixel = 0
+separator5.Parent = content
+
+-- Row 6: Coin Farm
+local coinCheckbox = Instance.new("TextButton")
+coinCheckbox.Name = "CoinFarmCheckbox"
+coinCheckbox.Size = UDim2.fromOffset(24, 24)
+coinCheckbox.Position = UDim2.fromOffset(14, 308)
+coinCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+coinCheckbox.Text = ""
+coinCheckbox.AutoButtonColor = false
+coinCheckbox.Parent = content
+
+local coinCheckCorner = Instance.new("UICorner")
+coinCheckCorner.CornerRadius = UDim.new(0, 5)
+coinCheckCorner.Parent = coinCheckbox
+
+local coinCheckStroke = Instance.new("UIStroke")
+coinCheckStroke.Color = Color3.fromRGB(80, 80, 95)
+coinCheckStroke.Thickness = 1
+coinCheckStroke.Parent = coinCheckbox
+
+local coinCheckMark = Instance.new("TextLabel")
+coinCheckMark.Size = UDim2.new(1, 0, 1, 0)
+coinCheckMark.BackgroundTransparency = 1
+coinCheckMark.Text = ""
+coinCheckMark.TextColor3 = Color3.new(1, 1, 1)
+coinCheckMark.Font = Enum.Font.GothamBold
+coinCheckMark.TextSize = 16
+coinCheckMark.Parent = coinCheckbox
+
+local coinLabel = Instance.new("TextLabel")
+coinLabel.Position = UDim2.fromOffset(46, 308)
+coinLabel.Size = UDim2.fromOffset(200, 24)
+coinLabel.BackgroundTransparency = 1
+coinLabel.Text = "Авто-сбор монет"
+coinLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+coinLabel.Font = Enum.Font.GothamBold
+coinLabel.TextSize = 13
+coinLabel.TextXAlignment = Enum.TextXAlignment.Left
+coinLabel.Parent = content
+
 -- OPEN PANEL button
 local reopen = Instance.new("TextButton")
 reopen.Name = "OpenPanel"
@@ -526,6 +575,16 @@ local function renderNoclipCheckbox()
     end
 end
 
+local function renderCoinFarmCheckbox()
+    if coinFarmEnabled then
+        coinCheckbox.BackgroundColor3 = Color3.fromRGB(30, 175, 85)
+        coinCheckMark.Text = "✓"
+    else
+        coinCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+        coinCheckMark.Text = ""
+    end
+end
+
 local function setEnabled(value)
     enabled = value == true
     controller = _G.RoleVision or controller
@@ -581,6 +640,15 @@ local function setNoclipEnabled(value)
     renderNoclipCheckbox()
 end
 
+local function setCoinFarmEnabled(value)
+    coinFarmEnabled = value == true
+    coinFarmController = _G.CoinFarmController or coinFarmController
+    if coinFarmController and type(coinFarmController.SetEnabled) == "function" then
+        coinFarmController.SetEnabled(coinFarmEnabled)
+    end
+    renderCoinFarmCheckbox()
+end
+
 toggle.MouseButton1Click:Connect(function()
     setEnabled(not enabled)
 end)
@@ -595,6 +663,10 @@ end)
 
 noclipCheckbox.MouseButton1Click:Connect(function()
     setNoclipEnabled(not noclipEnabled)
+end)
+
+coinCheckbox.MouseButton1Click:Connect(function()
+    setCoinFarmEnabled(not coinFarmEnabled)
 end)
 
 local function updateSliderFromX(track, maxValue, callback, x)
@@ -732,4 +804,5 @@ renderSpeedSlider(speedValue)
 renderJumpSlider(jumpValue)
 renderFlyCheckbox()
 renderNoclipCheckbox()
-print("RoleVision panel loaded (speed + jump + fly + noclip).")
+renderCoinFarmCheckbox()
+print("RoleVision panel loaded (speed + jump + fly + noclip + coin farm).")

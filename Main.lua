@@ -15,6 +15,7 @@ local FALLBACK = {
     "Injector/Jump.lua",
     "Injector/Fly.lua",
     "Injector/Noclip.lua",
+    "Injector/CoinFarm.lua",
     "Injector/Panel.lua"
 }
 
