@@ -1,6 +1,7 @@
 -- Injector/CoinFarm.lua
 -- Автофарм Snow Tokens (ServerCoinPart / CoinVisual)
--- Скорость полёта 20 studs/sec, ресет каждые 50 монет, авто-продолжение после респавна
+-- Полёт под картой (20 studs ниже), телепорт в хитбокс на 1 кадр для сбора
+-- Скорость 20 studs/sec, ресет каждые 50 монет, продолжение после респавна
 
 local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
@@ -17,7 +18,7 @@ local enabled = false
 local highlightEnabled = false
 
 local coins = {}
-local ignoredCoins = {}     -- [part] = tick() временно игнорируем после касания
+local ignoredCoins = {}
 local coinDebounce = {}
 local lastHighlight = 0
 local lastRetarget = 0
@@ -33,13 +34,14 @@ local addedConn = nil
 local removedConn = nil
 local charConn = nil
 
-local FLY_SPEED = 20          -- studs/sec
+local FLY_SPEED = 20
 local HIGHLIGHT_INTERVAL = 0.5
 local RETARGET_INTERVAL = 0.05
-local TOUCH_DISTANCE = 4
 local RESET_AFTER = 50
-local IGNORE_TIME = 1.5       -- сколько секунд не замечать собранную монету
-local MAX_DISTANCE = 300      -- не лететь к монете дальше этого расстояния
+local IGNORE_TIME = 1.5
+local MAX_DISTANCE = 300
+local UNDER_OFFSET = 20      -- на сколько studs ниже монеты летим (под карту)
+local ARRIVE_DISTANCE = 3    -- когда считаем, что долетели до safePos
 
 local adornGui = nil
 local adornments = {}
@@ -224,7 +226,6 @@ local function doReset()
             pcall(function() char:BreakJoints() end)
         end
 
-        -- Страховка: если респавн не произошёл, снимаем блокировку через 3 сек
         task.wait(3)
         if resetting then
             resetting = false
@@ -234,6 +235,7 @@ local function doReset()
     end)
 end
 
+-- Телепорт в хитбокс -> касание -> возврат под карту
 local function touchCoin(coin, hrp)
     if not coin or not hrp or not coin.Parent then return false end
     if isIgnored(coin) then return false end
@@ -245,10 +247,15 @@ local function touchCoin(coin, hrp)
     coinDebounce[coin] = now
 
     local visual = getVisual(coin)
-
-    -- Помечаем как собранную СРАЗУ, чтобы не лететь за анимацией
     ignoredCoins[coin] = now
     if visual then ignoredCoins[visual] = now end
+
+    local safePos = coin.Position - Vector3.new(0, UNDER_OFFSET, 0)
+    local wasAnchored = hrp.Anchored
+
+    -- На 1 кадр оказываемся в хитбоксе
+    hrp.Anchored = true
+    hrp.CFrame = CFrame.new(coin.Position)
 
     pcall(function()
         firetouchinterest(hrp, coin, 0)
@@ -258,6 +265,10 @@ local function touchCoin(coin, hrp)
             firetouchinterest(hrp, visual, 1)
         end
     end)
+
+    -- Возврат под карту
+    hrp.CFrame = CFrame.new(safePos)
+    hrp.Anchored = wasAnchored
 
     if visual and adornments[visual] then
         pcall(function() adornments[visual]:Destroy() end)
@@ -286,21 +297,12 @@ local function startFlightLoop()
         end
 
         local hrp = getHRP()
-        if not hrp then
-            stopFlight()
-            return
-        end
-        if isInLobby() then
-            stopFlight()
-            return
-        end
+        if not hrp then stopFlight() return end
+        if isInLobby() then stopFlight() return end
 
         local hum = getHumanoid()
         local visual = getVisual(currentTarget)
-        if not visual or not visual.Parent then
-            stopFlight()
-            return
-        end
+        if not visual or not visual.Parent then stopFlight() return end
 
         if not flying then
             flying = true
@@ -309,11 +311,13 @@ local function startFlightLoop()
             if hum then hum.PlatformStand = true end
         end
 
-        local targetPos = visual.Position + Vector3.new(0, 1.5, 0)
-        local diff = targetPos - hrp.Position
+        -- Цель — точка под монетой (под картой)
+        local safePos = currentTarget.Position - Vector3.new(0, UNDER_OFFSET, 0)
+        local diff = safePos - hrp.Position
         local dist = diff.Magnitude
 
-        if dist <= TOUCH_DISTANCE then
+        if dist <= ARRIVE_DISTANCE then
+            -- Долетели под монету -> собираем (телепорт в хитбокс и обратно)
             touchCoin(currentTarget, hrp)
             return
         end
@@ -357,14 +361,10 @@ local function ensureLoop()
 
                 local nearest, dist = getNearestCoin(hrp)
                 if nearest then
-                    if dist <= TOUCH_DISTANCE then
-                        touchCoin(nearest, hrp)
-                    else
-                        if nearest ~= currentTarget then
-                            currentTarget = nearest
-                            if not flying then
-                                startFlightLoop()
-                            end
+                    if nearest ~= currentTarget then
+                        currentTarget = nearest
+                        if not flying then
+                            startFlightLoop()
                         end
                     end
                 else
@@ -396,7 +396,7 @@ removedConn = CollectionService:GetInstanceRemovedSignal("ServerCoinPart"):Conne
     refreshCoins()
 end)
 
--- После респавна: сбрасываем память и продолжаем
+-- После респавна: под карту и продолжаем
 charConn = LocalPlayer.CharacterAdded:Connect(function()
     stopFlight()
     task.defer(function()
@@ -404,6 +404,15 @@ charConn = LocalPlayer.CharacterAdded:Connect(function()
         resetting = false
         clearCombatMemory()
         if enabled then
+            local hrp = getHRP()
+            local hum = getHumanoid()
+            if hrp then
+                hrp.Anchored = true
+                hrp.CFrame = hrp.CFrame - Vector3.new(0, UNDER_OFFSET, 0)
+            end
+            if hum then
+                hum.PlatformStand = true
+            end
             ensureLoop()
         end
     end)
@@ -469,4 +478,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm v9 loaded: 20 studs/sec, reset every 50 coins, auto-continue after respawn.")
+print("CoinFarm v10 loaded: under-map flight (20 studs below), touch teleport, 50 reset.")
