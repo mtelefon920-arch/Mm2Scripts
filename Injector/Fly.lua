@@ -1,5 +1,5 @@
 -- Injector/Fly.lua
--- Полёт для персонажа (WASD + Space/LeftControl) с настраиваемой скоростью.
+-- Плавный полёт (WASD + Space/E вверх, LeftControl/Q вниз).
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -12,18 +12,20 @@ if _G.FlyController and type(_G.FlyController.Cleanup) == "function" then
 end
 
 local flyEnabled = false
-local flySpeed = 50 -- от 1 до 500
+local flySpeed = 50
+local currentVelocity = Vector3.zero
 local connections = {}
 local renderConnection = nil
+
+-- Чем больше число, тем быстрее разгон/торможение. 8..12 — плавно и отзывчиво.
+local SMOOTHNESS = 10
 
 local function getCharacterParts()
     local character = LocalPlayer.Character
     if not character then
         return nil, nil
     end
-    local hrp = character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    return hrp, humanoid
+    return character:FindFirstChild("HumanoidRootPart"), character:FindFirstChildOfClass("Humanoid")
 end
 
 local function stopFlyPhysics()
@@ -31,13 +33,11 @@ local function stopFlyPhysics()
         renderConnection:Disconnect()
         renderConnection = nil
     end
+    currentVelocity = Vector3.zero
 
     local hrp, humanoid = getCharacterParts()
     if humanoid then
         humanoid.PlatformStand = false
-    end
-    if hrp then
-        hrp.AssemblyLinearVelocity = Vector3.zero
     end
 end
 
@@ -49,25 +49,20 @@ local function getMoveDirection()
 
     local look = camera.CFrame.LookVector
     local right = camera.CFrame.RightVector
-
     local move = Vector3.zero
 
-    if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-        move += look
-    end
-    if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-        move -= look
-    end
-    if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-        move += right
-    end
-    if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-        move -= right
-    end
-    if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+    if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += look end
+    if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= look end
+    if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += right end
+    if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= right end
+
+    if UserInputService:IsKeyDown(Enum.KeyCode.Space)
+        or UserInputService:IsKeyDown(Enum.KeyCode.E) then
         move += Vector3.new(0, 1, 0)
     end
-    if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+
+    if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+        or UserInputService:IsKeyDown(Enum.KeyCode.Q) then
         move -= Vector3.new(0, 1, 0)
     end
 
@@ -75,27 +70,43 @@ local function getMoveDirection()
 end
 
 local function startFlyPhysics()
-    stopFlyPhysics()
+    if renderConnection then
+        renderConnection:Disconnect()
+        renderConnection = nil
+    end
 
-    renderConnection = RunService.RenderStepped:Connect(function()
+    local hrp, humanoid = getCharacterParts()
+    if humanoid then
+        humanoid.PlatformStand = true
+    end
+    currentVelocity = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
+
+    renderConnection = RunService.RenderStepped:Connect(function(dt)
         if not flyEnabled then
             return
         end
 
-        local hrp, humanoid = getCharacterParts()
-        if not hrp or not humanoid then
+        local root, hum = getCharacterParts()
+        if not root or not hum then
             return
         end
 
-        humanoid.PlatformStand = true
+        if not hum.PlatformStand then
+            hum.PlatformStand = true
+        end
 
         local direction = getMoveDirection()
+        local targetVelocity = Vector3.zero
+
         if direction.Magnitude > 0 then
-            direction = direction.Unit
-            hrp.AssemblyLinearVelocity = direction * flySpeed
-        else
-            hrp.AssemblyLinearVelocity = Vector3.zero
+            targetVelocity = direction.Unit * flySpeed
         end
+
+        -- Плавная интерполяция, не зависящая от FPS
+        local alpha = 1 - math.exp(-SMOOTHNESS * math.clamp(dt, 0.001, 0.1))
+        currentVelocity = currentVelocity:Lerp(targetVelocity, alpha)
+
+        root.AssemblyLinearVelocity = currentVelocity
     end)
 end
 
@@ -149,7 +160,7 @@ _G.FlyController = API
 
 local charConn = LocalPlayer.CharacterAdded:Connect(function()
     task.defer(function()
-        task.wait(0.25)
+        task.wait(0.2)
         if flyEnabled then
             startFlyPhysics()
         end
@@ -157,4 +168,4 @@ local charConn = LocalPlayer.CharacterAdded:Connect(function()
 end)
 table.insert(connections, charConn)
 
-print("Fly controller loaded (speed 1..500).")
+print("Smooth fly controller loaded (speed 1..500).")

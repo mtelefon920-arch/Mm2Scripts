@@ -14,6 +14,7 @@ local FALLBACK = {
     "Injector/Speed.lua",
     "Injector/Jump.lua",
     "Injector/Fly.lua",
+    "Injector/Noclip.lua",
     "Injector/Panel.lua"
 }
 
@@ -51,7 +52,7 @@ local function collectFiles()
         end
     end
 
-    -- Порядок: RoleVision -> Speed/Jump/Fly -> Panel в самом конце
+    -- Порядок: RoleVision -> Speed/Jump/Fly/Noclip -> Panel в самом конце
     table.sort(files, function(a, b)
         local function priority(path)
             local lower = string.lower(path)

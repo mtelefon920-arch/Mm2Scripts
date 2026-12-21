@@ -1,5 +1,5 @@
 -- Panel.lua
--- ROLE VISION interface + Speed slider + Jump slider + Fly checkbox & speed box.
+-- ROLE VISION interface + Speed + Jump + Fly + Noclip
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -8,46 +8,24 @@ local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Wait for controllers
-local controller
-for _ = 1, 100 do
-    controller = _G.RoleVision
-    if controller and type(controller.SetEnabled) == "function" then break end
-    task.wait(0.05)
-end
-if not (controller and type(controller.SetEnabled) == "function") then
-    warn("Panel.lua: RoleVision.lua was not found.")
-end
-
-local speedController
-for _ = 1, 100 do
-    speedController = _G.SpeedController
-    if speedController and type(speedController.SetSpeed) == "function" then break end
-    task.wait(0.05)
-end
-if not (speedController and type(speedController.SetSpeed) == "function") then
-    warn("Panel.lua: Speed.lua was not found.")
+local function waitController(name, method)
+    local ctrl
+    for _ = 1, 100 do
+        ctrl = _G[name]
+        if ctrl and type(ctrl[method]) == "function" then
+            return ctrl
+        end
+        task.wait(0.05)
+    end
+    warn("Panel.lua: " .. name .. " not found.")
+    return nil
 end
 
-local jumpController
-for _ = 1, 100 do
-    jumpController = _G.JumpController
-    if jumpController and type(jumpController.SetJump) == "function" then break end
-    task.wait(0.05)
-end
-if not (jumpController and type(jumpController.SetJump) == "function") then
-    warn("Panel.lua: Jump.lua was not found.")
-end
-
-local flyController
-for _ = 1, 100 do
-    flyController = _G.FlyController
-    if flyController and type(flyController.SetEnabled) == "function" then break end
-    task.wait(0.05)
-end
-if not (flyController and type(flyController.SetEnabled) == "function") then
-    warn("Panel.lua: Fly.lua was not found.")
-end
+local controller = waitController("RoleVision", "SetEnabled")
+local speedController = waitController("SpeedController", "SetSpeed")
+local jumpController = waitController("JumpController", "SetJump")
+local flyController = waitController("FlyController", "SetEnabled")
+local noclipController = waitController("NoclipController", "SetEnabled")
 
 local oldGui = PlayerGui:FindFirstChild("RoleVisionPanel")
 if oldGui then
@@ -55,7 +33,7 @@ if oldGui then
 end
 
 local PANEL_WIDTH = 370
-local EXPANDED_HEIGHT = 304
+local EXPANDED_HEIGHT = 326
 local MINIMIZED_HEIGHT = 34
 
 local enabled = controller and controller.GetEnabled() or false
@@ -63,9 +41,10 @@ local speedValue = (speedController and speedController.GetSpeed()) or 16
 local jumpValue = (jumpController and jumpController.GetJump()) or 50
 local flyEnabled = (flyController and flyController.GetEnabled()) or false
 local flySpeedValue = (flyController and flyController.GetSpeed()) or 50
+local noclipEnabled = (noclipController and noclipController.GetEnabled()) or false
 
 local minimized = false
-local activeSlider = nil -- "speed" | "jump" | nil
+local activeSlider = nil
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoleVisionPanel"
@@ -158,7 +137,7 @@ content.Position = UDim2.fromOffset(0, 34)
 content.BackgroundTransparency = 1
 content.Parent = main
 
--- Row 1: Role display toggle
+-- Row 1: Role toggle
 local settingLabel = Instance.new("TextLabel")
 settingLabel.Position = UDim2.fromOffset(14, 10)
 settingLabel.Size = UDim2.new(1, -130, 0, 34)
@@ -212,7 +191,7 @@ separator1.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
 separator1.BorderSizePixel = 0
 separator1.Parent = content
 
--- Row 2: Speed slider
+-- Row 2: Speed
 local speedLabel = Instance.new("TextLabel")
 speedLabel.Position = UDim2.fromOffset(14, 62)
 speedLabel.Size = UDim2.new(1, -130, 0, 24)
@@ -281,7 +260,7 @@ separator2.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
 separator2.BorderSizePixel = 0
 separator2.Parent = content
 
--- Row 3: Jump slider
+-- Row 3: Jump
 local jumpLabel = Instance.new("TextLabel")
 jumpLabel.Position = UDim2.fromOffset(14, 136)
 jumpLabel.Size = UDim2.new(1, -130, 0, 24)
@@ -350,7 +329,7 @@ separator3.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
 separator3.BorderSizePixel = 0
 separator3.Parent = content
 
--- Row 4: Fly checkbox + speed box
+-- Row 4: Fly
 local flyCheckbox = Instance.new("TextButton")
 flyCheckbox.Name = "FlyCheckbox"
 flyCheckbox.Size = UDim2.fromOffset(24, 24)
@@ -421,6 +400,53 @@ flySpeedBoxStroke.Color = Color3.fromRGB(80, 80, 95)
 flySpeedBoxStroke.Thickness = 1
 flySpeedBoxStroke.Parent = flySpeedBox
 
+-- Separator 4
+local separator4 = Instance.new("Frame")
+separator4.Size = UDim2.new(1, -28, 0, 1)
+separator4.Position = UDim2.fromOffset(14, 248)
+separator4.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+separator4.BorderSizePixel = 0
+separator4.Parent = content
+
+-- Row 5: Noclip
+local noclipCheckbox = Instance.new("TextButton")
+noclipCheckbox.Name = "NoclipCheckbox"
+noclipCheckbox.Size = UDim2.fromOffset(24, 24)
+noclipCheckbox.Position = UDim2.fromOffset(14, 260)
+noclipCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+noclipCheckbox.Text = ""
+noclipCheckbox.AutoButtonColor = false
+noclipCheckbox.Parent = content
+
+local noclipCheckCorner = Instance.new("UICorner")
+noclipCheckCorner.CornerRadius = UDim.new(0, 5)
+noclipCheckCorner.Parent = noclipCheckbox
+
+local noclipCheckStroke = Instance.new("UIStroke")
+noclipCheckStroke.Color = Color3.fromRGB(80, 80, 95)
+noclipCheckStroke.Thickness = 1
+noclipCheckStroke.Parent = noclipCheckbox
+
+local noclipCheckMark = Instance.new("TextLabel")
+noclipCheckMark.Size = UDim2.new(1, 0, 1, 0)
+noclipCheckMark.BackgroundTransparency = 1
+noclipCheckMark.Text = ""
+noclipCheckMark.TextColor3 = Color3.new(1, 1, 1)
+noclipCheckMark.Font = Enum.Font.GothamBold
+noclipCheckMark.TextSize = 16
+noclipCheckMark.Parent = noclipCheckbox
+
+local noclipLabel = Instance.new("TextLabel")
+noclipLabel.Position = UDim2.fromOffset(46, 260)
+noclipLabel.Size = UDim2.fromOffset(200, 24)
+noclipLabel.BackgroundTransparency = 1
+noclipLabel.Text = "Проход сквозь стены"
+noclipLabel.TextColor3 = Color3.fromRGB(245, 245, 245)
+noclipLabel.Font = Enum.Font.GothamBold
+noclipLabel.TextSize = 13
+noclipLabel.TextXAlignment = Enum.TextXAlignment.Left
+noclipLabel.Parent = content
+
 -- OPEN PANEL button
 local reopen = Instance.new("TextButton")
 reopen.Name = "OpenPanel"
@@ -490,6 +516,16 @@ local function renderFlyCheckbox()
     end
 end
 
+local function renderNoclipCheckbox()
+    if noclipEnabled then
+        noclipCheckbox.BackgroundColor3 = Color3.fromRGB(30, 175, 85)
+        noclipCheckMark.Text = "✓"
+    else
+        noclipCheckbox.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+        noclipCheckMark.Text = ""
+    end
+end
+
 local function setEnabled(value)
     enabled = value == true
     controller = _G.RoleVision or controller
@@ -530,11 +566,19 @@ local function setFlySpeed(value)
     local num = tonumber(value) or 50
     flySpeedValue = math.clamp(math.floor(num + 0.5), 1, 500)
     flySpeedBox.Text = tostring(flySpeedValue)
-
     flyController = _G.FlyController or flyController
     if flyController and type(flyController.SetSpeed) == "function" then
         flyController.SetSpeed(flySpeedValue)
     end
+end
+
+local function setNoclipEnabled(value)
+    noclipEnabled = value == true
+    noclipController = _G.NoclipController or noclipController
+    if noclipController and type(noclipController.SetEnabled) == "function" then
+        noclipController.SetEnabled(noclipEnabled)
+    end
+    renderNoclipCheckbox()
 end
 
 toggle.MouseButton1Click:Connect(function()
@@ -547,6 +591,10 @@ end)
 
 flySpeedBox.FocusLost:Connect(function()
     setFlySpeed(flySpeedBox.Text)
+end)
+
+noclipCheckbox.MouseButton1Click:Connect(function()
+    setNoclipEnabled(not noclipEnabled)
 end)
 
 local function updateSliderFromX(track, maxValue, callback, x)
@@ -573,7 +621,6 @@ jumpTrack.InputBegan:Connect(function(input)
     end
 end)
 
--- Drag handling
 local dragState = nil
 
 local function beginDrag(object, input, clickCallback)
@@ -684,4 +731,5 @@ renderToggle()
 renderSpeedSlider(speedValue)
 renderJumpSlider(jumpValue)
 renderFlyCheckbox()
-print("RoleVision panel loaded (speed + jump + fly).")
+renderNoclipCheckbox()
+print("RoleVision panel loaded (speed + jump + fly + noclip).")
