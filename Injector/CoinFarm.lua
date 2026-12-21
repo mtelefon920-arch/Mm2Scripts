@@ -1,8 +1,8 @@
 -- Injector/CoinFarm.lua
--- Строгий поиск Snow Tokens, прямой полёт с ретаргетом на ближайшую цель, лёгкая подсветка
+-- Точный автофарм Snow Tokens по тегам ServerCoinPart / CoinVisual (новогоднее MM2)
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
+local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
@@ -15,20 +15,22 @@ end
 local enabled = false
 local highlightEnabled = false
 
-local cachedTokens = {}
-local tokenDebounce = {}
-local lastScan = 0
+local coins = {}          -- список Coin_Server с тегом ServerCoinPart
+local coinDebounce = {}
 local lastHighlight = 0
 local lastRetarget = 0
 local collectedCount = 0
 
 local currentTarget = nil
-local activeTween = nil
+local flying = false
+local savedAnchored = false
 local loopConn = nil
+local renderConn = nil
+local addedConn = nil
+local removedConn = nil
 
-local FLY_SPEED = 70
-local SCAN_INTERVAL = 0.7
-local HIGHLIGHT_INTERVAL = 1.0
+local FLY_SPEED = 22        -- скорость плавного притяжения
+local HIGHLIGHT_INTERVAL = 0.5
 local RETARGET_INTERVAL = 0.05
 local TOUCH_DISTANCE = 5
 
@@ -41,77 +43,57 @@ local function getHRP()
     return char:FindFirstChild("HumanoidRootPart")
 end
 
--- Строгий фильтр: только настоящие токены/монеты
-local function isTokenPart(part)
-    if not part or not part:IsA("BasePart") then return false end
-    if part:IsDescendantOf(workspace.Terrain) then return false end
-    if LocalPlayer.Character and part:IsDescendantOf(LocalPlayer.Character) then return false end
-
-    -- Отсекаем декор и крупные объекты
-    local size = part.Size
-    local maxDim = math.max(size.X, size.Y, size.Z)
-    if maxDim > 10 or maxDim < 0.3 then return false end
-
-    local name = string.lower(part.Name)
-    if name:find("snowman") or name:find("snowball") or name:find("roof")
-        or name:find("tree") or name:find("gift") or name:find("present")
-        or name:find("ice") or name:find("door") or name:find("knife") or name:find("gun") then
-        return false
-    end
-
-    -- Основной признак: токены обычно имеют TouchInterest или ProximityPrompt
-    local hasTouch = part:FindFirstChildOfClass("TouchInterest") ~= nil
-    local hasPrompt = part:FindFirstChildOfClass("ProximityPrompt") ~= nil
-    if not hasTouch and not hasPrompt then
-        return false
-    end
-
-    -- Имя должно явно указывать на токен/монету
-    if name:find("token") or name:find("coin") or name:find("flake") then
-        return true
-    end
-
-    -- Если имя "snow", но есть TouchInterest и часть маленькая — это может быть токен
-    if name:find("snow") and hasTouch then
-        return true
-    end
-
-    -- Обобщённые имена (Collect, Loot и т.п.)
-    if name:find("collect") or name:find("loot") then
-        return true
-    end
-
-    return false
+local function getHumanoid()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    return char:FindFirstChildOfClass("Humanoid")
 end
 
-local function scanTokens()
+-- Получаем реальный список токенов через CollectionService
+local function refreshCoins()
     local list = {}
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if isTokenPart(obj) then
-            table.insert(list, obj)
+    for _, part in ipairs(CollectionService:GetTagged("ServerCoinPart")) do
+        if part and part:IsA("BasePart") and part.Parent then
+            table.insert(list, part)
         end
     end
-    cachedTokens = list
+    coins = list
 end
 
-local function getNearestToken(hrp)
+local function getVisual(coinPart)
+    local visual = coinPart:FindFirstChild("CoinVisual")
+    if visual and visual:IsA("BasePart") then
+        return visual
+    end
+    -- Иногда CoinVisual может лежать глубже
+    for _, d in ipairs(coinPart:GetDescendants()) do
+        if d:IsA("BasePart") and CollectionService:HasTag(d, "CoinVisual") then
+            return d
+        end
+    end
+    return coinPart
+end
+
+local function getNearestCoin(hrp)
     local nearest, minDist = nil, math.huge
-    for _, token in ipairs(cachedTokens) do
-        if token and token.Parent then
-            local dist = (hrp.Position - token.Position).Magnitude
+    for _, coin in ipairs(coins) do
+        if coin and coin.Parent then
+            local dist = (hrp.Position - coin.Position).Magnitude
             if dist < minDist then
                 minDist = dist
-                nearest = token
+                nearest = coin
             end
         end
     end
     return nearest, minDist
 end
 
--- Лёгкая подсветка через BoxHandleAdornment
+-- =========================================
+-- ПОДСВЕТКА ТОЛЬКО РЕАЛЬНЫХ ТОКЕНОВ
+-- =========================================
+
 local function getAdornGui()
     if adornGui and adornGui.Parent then return adornGui end
-
     local old = PlayerGui:FindFirstChild("TokenHighlightGui")
     if old then old:Destroy() end
 
@@ -126,10 +108,8 @@ local function getAdornGui()
 end
 
 local function clearAdornments()
-    for token, adorn in pairs(adornments) do
-        if adorn then
-            pcall(function() adorn:Destroy() end)
-        end
+    for coin, adorn in pairs(adornments) do
+        if adorn then pcall(function() adorn:Destroy() end) end
     end
     table.clear(adornments)
 end
@@ -142,94 +122,110 @@ local function updateHighlights()
 
     local gui = getAdornGui()
     local active = {}
-    local limit = 40
-    local count = 0
 
-    for _, token in ipairs(cachedTokens) do
-        if token and token.Parent and count < limit then
-            count += 1
-            active[token] = true
+    for _, coin in ipairs(coins) do
+        if coin and coin.Parent then
+            local visual = getVisual(coin)
+            active[visual] = true
 
-            if not adornments[token] then
+            if not adornments[visual] then
                 local adorn = Instance.new("BoxHandleAdornment")
                 adorn.Name = "TokenBox"
-                adorn.Adornee = token
+                adorn.Adornee = visual
                 adorn.AlwaysOnTop = true
                 adorn.ZIndex = 5
-                adorn.Transparency = 0.25
-                adorn.Color3 = Color3.fromRGB(80, 210, 255)
-                adorn.Size = token.Size + Vector3.new(1, 1, 1)
+                adorn.Transparency = 0.15
+                adorn.Color3 = Color3.fromRGB(80, 210, 255) -- голубой цвет снежинки
+                adorn.Size = visual.Size + Vector3.new(1.2, 1.2, 1.2)
                 adorn.Parent = gui
-                adornments[token] = adorn
+                adornments[visual] = adorn
             end
         end
     end
 
-    for token, adorn in pairs(adornments) do
-        if not active[token] or not token.Parent then
+    for visual, adorn in pairs(adornments) do
+        if not active[visual] or not visual.Parent then
             pcall(function() adorn:Destroy() end)
-            adornments[token] = nil
+            adornments[visual] = nil
         end
     end
 end
 
--- Сбор токена
-local function touchToken(token, hrp)
-    if not token or not hrp or not token.Parent then return false end
+-- =========================================
+-- СБОР И ПОЛЁТ
+-- =========================================
 
+local function touchCoin(coin, hrp)
+    if not coin or not hrp or not coin.Parent then return false end
     local now = tick()
-    if tokenDebounce[token] and (now - tokenDebounce[token]) < 0.4 then
+    if coinDebounce[coin] and (now - coinDebounce[coin]) < 0.4 then
         return false
     end
-    tokenDebounce[token] = now
+    coinDebounce[coin] = now
+
+    local visual = getVisual(coin)
 
     pcall(function()
-        firetouchinterest(hrp, token, 0)
-        firetouchinterest(hrp, token, 1)
+        firetouchinterest(hrp, coin, 0)
+        firetouchinterest(hrp, coin, 1)
+        if visual and visual ~= coin then
+            firetouchinterest(hrp, visual, 0)
+            firetouchinterest(hrp, visual, 1)
+        end
     end)
-
-    -- Дополнительно: ClickDetector / ProximityPrompt, если есть
-    local cd = token:FindFirstChildOfClass("ClickDetector")
-    if cd then pcall(function() fireclickdetector(cd) end) end
-
-    local prompt = token:FindFirstChildOfClass("ProximityPrompt")
-    if not prompt and token.Parent then
-        prompt = token.Parent:FindFirstChildOfClass("ProximityPrompt")
-    end
-    if prompt then pcall(function() fireproximityprompt(prompt) end) end
 
     return true
 end
 
--- Прямой полёт с динамической сменой цели
-local function cancelCurrentTween()
-    if activeTween then
-        pcall(function() activeTween:Cancel() end)
-        activeTween = nil
-    end
+local function stopFlight()
+    flying = false
     currentTarget = nil
+    local hrp = getHRP()
+    if hrp then
+        hrp.Anchored = savedAnchored
+    end
+    local hum = getHumanoid()
+    if hum then
+        hum.PlatformStand = false
+    end
 end
 
-local function startTweenTo(token, hrp, dist)
-    cancelCurrentTween()
-    currentTarget = token
+local function startFlightLoop()
+    if renderConn then return end
 
-    local duration = math.clamp(dist / FLY_SPEED, 0.08, 1.2)
-    local goal = { CFrame = CFrame.new(token.Position) }
-    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), goal)
-
-    activeTween = tween
-    tween:Play()
-
-    tween.Completed:Connect(function(state)
-        if activeTween == tween then
-            activeTween = nil
+    renderConn = RunService.RenderStepped:Connect(function(dt)
+        if not enabled or not currentTarget or not currentTarget.Parent then
+            if flying then stopFlight() end
+            return
         end
-        if state == Enum.PlaybackState.Completed and token and token.Parent then
-            if touchToken(token, hrp) then
-                collectedCount += 1
-            end
+
+        local hrp = getHRP()
+        if not hrp then stopFlight() return end
+
+        local hum = getHumanoid()
+        local visual = getVisual(currentTarget)
+
+        if not flying then
+            flying = true
+            savedAnchored = hrp.Anchored
+            hrp.Anchored = true
+            if hum then hum.PlatformStand = true end
         end
+
+        local targetPos = (visual and visual.Parent) and visual.Position or currentTarget.Position
+        local dist = (hrp.Position - targetPos).Magnitude
+
+        if dist <= TOUCH_DISTANCE then
+            touchCoin(currentTarget, hrp)
+            collectedCount += 1
+            stopFlight()
+            return
+        end
+
+        -- Прямой плавный полёт к снежинке
+        local goalCF = CFrame.new(targetPos + Vector3.new(0, 1.5, 0))
+        local alpha = 1 - math.exp(-FLY_SPEED * math.clamp(dt, 0.001, 0.1))
+        hrp.CFrame = hrp.CFrame:Lerp(goalCF, alpha)
     end)
 end
 
@@ -239,80 +235,91 @@ local function ensureLoop()
     loopConn = RunService.Heartbeat:Connect(function()
         local now = tick()
 
-        if now - lastScan >= SCAN_INTERVAL then
-            lastScan = now
-            scanTokens()
-        end
-
         if highlightEnabled and (now - lastHighlight >= HIGHLIGHT_INTERVAL) then
             lastHighlight = now
             updateHighlights()
         end
 
         if not enabled then
-            cancelCurrentTween()
+            if flying then stopFlight() end
             return
         end
 
         local hrp = getHRP()
         if not hrp then
-            cancelCurrentTween()
+            if flying then stopFlight() end
             return
         end
 
         if now - lastRetarget >= RETARGET_INTERVAL then
             lastRetarget = now
 
-            local nearest, dist = getNearestToken(hrp)
+            local nearest, dist = getNearestCoin(hrp)
             if nearest then
                 if dist <= TOUCH_DISTANCE then
-                    if touchToken(nearest, hrp) then
+                    if touchCoin(nearest, hrp) then
                         collectedCount += 1
                     end
                     if currentTarget == nearest then
-                        cancelCurrentTween()
+                        stopFlight()
                     end
                 else
-                    if nearest ~= currentTarget then
-                        startTweenTo(nearest, hrp, dist)
+                    -- Если появилась монета ближе — сразу переключаемся на неё
+                    currentTarget = nearest
+                    if not flying then
+                        startFlightLoop()
                     end
                 end
             else
-                cancelCurrentTween()
+                if flying then stopFlight() end
             end
         end
     end)
+
+    startFlightLoop()
 end
 
 local function stopLoopIfIdle()
-    if not enabled and not highlightEnabled and loopConn then
-        loopConn:Disconnect()
-        loopConn = nil
-        cancelCurrentTween()
+    if not enabled and not highlightEnabled then
+        if flying then stopFlight() end
+        if loopConn then loopConn:Disconnect() loopConn = nil end
+        if renderConn then renderConn:Disconnect() renderConn = nil end
     end
 end
+
+-- Слушаем добавление/удаление токенов через CollectionService (без сканирования workspace)
+addedConn = CollectionService:GetInstanceAddedSignal("ServerCoinPart"):Connect(function()
+    refreshCoins()
+end)
+removedConn = CollectionService:GetInstanceRemovedSignal("ServerCoinPart"):Connect(function()
+    refreshCoins()
+end)
+
+refreshCoins()
+
+-- =========================================
+-- API
+-- =========================================
 
 local API = {}
 
 function API.SetEnabled(value)
     enabled = value == true
     if enabled then
-        scanTokens()
+        refreshCoins()
         ensureLoop()
     else
-        cancelCurrentTween()
+        stopFlight()
         stopLoopIfIdle()
     end
 end
 
-function API.GetEnabled()
-    return enabled
-end
+function API.GetEnabled() return enabled end
 
 function API.SetHighlightEnabled(value)
     highlightEnabled = value == true
     if highlightEnabled then
-        scanTokens()
+        refreshCoins()
         updateHighlights()
         ensureLoop()
     else
@@ -321,36 +328,23 @@ function API.SetHighlightEnabled(value)
     end
 end
 
-function API.GetHighlightEnabled()
-    return highlightEnabled
-end
-
-function API.GetCollected()
-    return collectedCount
-end
-
-function API.ResetCounter()
-    collectedCount = 0
-end
+function API.GetHighlightEnabled() return highlightEnabled end
+function API.GetCollected() return collectedCount end
+function API.ResetCounter() collectedCount = 0 end
 
 function API.Cleanup()
     enabled = false
     highlightEnabled = false
-    cancelCurrentTween()
+    stopFlight()
     clearAdornments()
-    if loopConn then
-        loopConn:Disconnect()
-        loopConn = nil
-    end
-    if adornGui then
-        pcall(function() adornGui:Destroy() end)
-        adornGui = nil
-    end
-    if _G.CoinFarmController == API then
-        _G.CoinFarmController = nil
-    end
+    if loopConn then loopConn:Disconnect() loopConn = nil end
+    if renderConn then renderConn:Disconnect() renderConn = nil end
+    if addedConn then addedConn:Disconnect() addedConn = nil end
+    if removedConn then removedConn:Disconnect() removedConn = nil end
+    if adornGui then pcall(function() adornGui:Destroy() end) adornGui = nil end
+    if _G.CoinFarmController == API then _G.CoinFarmController = nil end
 end
 
 _G.CoinFarmController = API
 
-print("CoinFarm v4 loaded: strict token filter (TouchInterest/Prompt) + direct flight + light adornment.")
+print("CoinFarm v7 loaded: CollectionService tags (ServerCoinPart / CoinVisual), smooth direct flight.")
