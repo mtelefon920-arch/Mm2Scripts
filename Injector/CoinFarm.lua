@@ -1,5 +1,5 @@
 -- Injector/CoinFarm.lua
--- Универсальный автофарм монет для MM2 (поддержка нового MapID пути)
+-- Универсальный автофарм Snow Tokens (новогоднее обновление MM2)
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -21,10 +21,10 @@ local loopConnection = nil
 local collectedCount = 0
 local coinHighlights = {}
 
-local FLY_SPEED = 25
-local FARM_INTERVAL = 0.25
+local FLY_SPEED = 30
+local FARM_INTERVAL = 0.2
 local HIGHLIGHT_INTERVAL = 0.5
-local SEARCH_RADIUS = 1000
+local SEARCH_RADIUS = 1500
 
 local function getHRP()
     local character = LocalPlayer.Character
@@ -32,56 +32,33 @@ local function getHRP()
     return character:FindFirstChild("HumanoidRootPart")
 end
 
--- Универсальный поиск контейнера с монетами
-local function getCoinContainer()
-    -- 1. Новый путь: объект карты с атрибутом MapID
-    for _, obj in ipairs(workspace:GetChildren()) do
-        if obj:GetAttribute("MapID") then
-            local cc = obj:FindFirstChild("CoinContainer")
-            if cc then return cc end
-        end
-    end
+-- Универсальный поиск снежинок по всему workspace
+local function getSnowflakeParts()
+    local flakes = {}
 
-    -- 2. Прямой потомок workspace
-    local cc = workspace:FindFirstChild("CoinContainer")
-    if cc then return cc end
-
-    -- 3. Глубокий поиск по всем потомкам
     for _, obj in ipairs(workspace:GetDescendants()) do
-        if obj.Name == "CoinContainer" and obj:IsA("Folder") then
-            return obj
-        end
-    end
-
-    return nil
-end
-
-local function getCoinParts()
-    local container = getCoinContainer()
-    if not container then return {} end
-
-    local coins = {}
-    for _, child in ipairs(container:GetChildren()) do
-        if child:IsA("BasePart") then
-            local name = string.lower(child.Name)
-            if name:find("coin") or name:find("snow") or name:find("flake") then
-                table.insert(coins, child)
+        if obj:IsA("BasePart") then
+            local name = string.lower(obj.Name)
+            -- Ищем "snow", "token", "flake", "coin" (на случай возврата монет)
+            if name:find("snow") or name:find("token") or name:find("flake") or name:find("coin") then
+                table.insert(flakes, obj)
             end
         end
     end
-    return coins
+
+    return flakes
 end
 
-local function getNearestCoin(hrp)
-    local coins = getCoinParts()
+local function getNearestSnowflake(hrp)
+    local flakes = getSnowflakeParts()
     local nearest, minDist = nil, SEARCH_RADIUS
 
-    for _, coin in ipairs(coins) do
-        if coin.Parent then
-            local dist = (hrp.Position - coin.Position).Magnitude
+    for _, flake in ipairs(flakes) do
+        if flake.Parent then
+            local dist = (hrp.Position - flake.Position).Magnitude
             if dist < minDist then
                 minDist = dist
-                nearest = coin
+                nearest = flake
             end
         end
     end
@@ -104,66 +81,57 @@ local function updateHighlights()
         return
     end
 
-    local coins = getCoinParts()
+    local flakes = getSnowflakeParts()
     local activeSet = {}
 
-    for _, coin in ipairs(coins) do
-        activeSet[coin] = true
-        if not coinHighlights[coin] then
+    for _, flake in ipairs(flakes) do
+        activeSet[flake] = true
+        if not coinHighlights[flake] then
             local hl = Instance.new("Highlight")
-            hl.Name = "CoinFarmHighlight"
-            hl.Adornee = coin
-            hl.FillColor = Color3.fromRGB(255, 220, 50)
+            hl.Name = "SnowflakeHighlight"
+            hl.Adornee = flake
+            hl.FillColor = Color3.fromRGB(100, 200, 255) -- голубая подсветка
             hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-            hl.FillTransparency = 0.4
+            hl.FillTransparency = 0.3
             hl.OutlineTransparency = 0
             hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            hl.Parent = coin
-            coinHighlights[coin] = hl
+            hl.Parent = flake
+            coinHighlights[flake] = hl
         end
     end
 
-    for coin, hl in pairs(coinHighlights) do
-        if not activeSet[coin] or not coin.Parent then
+    for flake, hl in pairs(coinHighlights) do
+        if not activeSet[flake] or not flake.Parent then
             pcall(function() hl:Destroy() end)
-            coinHighlights[coin] = nil
+            coinHighlights[flake] = nil
         end
     end
 end
 
-local function touchCoin(coin, hrp)
-    if not coin or not hrp or not coin.Parent then return end
+local function touchSnowflake(flake, hrp)
+    if not flake or not hrp or not flake.Parent then return end
 
-    -- Используем TouchInterest, если он есть
-    local touchInterest = coin:FindFirstChild("TouchInterest")
-    if touchInterest then
-        pcall(function()
-            firetouchinterest(hrp, coin, 0)
-            firetouchinterest(hrp, coin, 1)
-        end)
-    else
-        pcall(function()
-            firetouchinterest(hrp, coin, 0)
-            firetouchinterest(hrp, coin, 1)
-        end)
-    end
+    pcall(function()
+        firetouchinterest(hrp, flake, 0)
+        firetouchinterest(hrp, flake, 1)
+    end)
 end
 
-local function flyToCoin(coin, hrp)
-    if flyingToCoin or not coin or not hrp then return end
+local function flyToSnowflake(flake, hrp)
+    if flyingToCoin or not flake or not hrp then return end
 
     flyingToCoin = true
-    local dist = (hrp.Position - coin.Position).Magnitude
+    local dist = (hrp.Position - flake.Position).Magnitude
 
-    if dist < 2 then
-        touchCoin(coin, hrp)
+    if dist < 3 then
+        touchSnowflake(flake, hrp)
         collectedCount += 1
         flyingToCoin = false
         return
     end
 
-    local duration = math.clamp(dist / FLY_SPEED, 0.15, 2)
-    local goal = { CFrame = CFrame.new(coin.Position) }
+    local duration = math.clamp(dist / FLY_SPEED, 0.1, 1.5)
+    local goal = { CFrame = CFrame.new(flake.Position) }
 
     activeTween = TweenService:Create(
         hrp,
@@ -173,8 +141,8 @@ local function flyToCoin(coin, hrp)
 
     activeTween:Play()
     activeTween.Completed:Connect(function()
-        if coin and coin.Parent then
-            touchCoin(coin, hrp)
+        if flake and flake.Parent then
+            touchSnowflake(flake, hrp)
             collectedCount += 1
         end
         flyingToCoin = false
@@ -191,7 +159,6 @@ local function startLoop()
     loopConnection = RunService.Heartbeat:Connect(function()
         local now = tick()
 
-        -- Обновление подсветки реже, чтобы не грузить FPS
         if highlightEnabled and (now - lastHighlightTime >= HIGHLIGHT_INTERVAL) then
             lastHighlightTime = now
             updateHighlights()
@@ -206,9 +173,9 @@ local function startLoop()
         if not hrp then return end
         if flyingToCoin then return end
 
-        local coin = getNearestCoin(hrp)
-        if coin then
-            flyToCoin(coin, hrp)
+        local flake = getNearestSnowflake(hrp)
+        if flake then
+            flyToSnowflake(flake, hrp)
         end
     end)
 end
@@ -267,4 +234,4 @@ end
 
 _G.CoinFarmController = API
 
-print("CoinFarm controller loaded (universal path + TouchInterest + tween + highlight).")
+print("SnowTokenFarm loaded (universal search + tween + highlight).")
